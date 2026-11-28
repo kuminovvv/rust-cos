@@ -1,0 +1,2 @@
+# Instructions
+Read ROADMAP.md, PROGRESS.md and DECISIONS.md. Work in this repository only. Do not alter installed CoS, credentials, unrelated projects, or bypass safety/usage controls. Update TEST_REPORT.md with actual commands/results, preserve pending tasks and report blockers. Run cargo fmt, cargo clippy and cargo test before claiming a stage. Commit tested source, not chats or private local data. No fake functionality. Do not count unaccepted stages.

@@ -1,0 +1,238 @@
+//! Official Codex CLI integration, distinct from regular ChatGPT.
+use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
+        Arc,
+    },
+    thread,
+    time::Duration,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Thread(String),
+    Answer(String),
+    Activity(String),
+    Error(String),
+    Finished(bool),
+}
+
+pub fn decode(line: &str) -> Option<Event> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    match v["type"].as_str()? {
+        "thread.started" => Some(Event::Thread(v["thread_id"].as_str()?.to_owned())),
+        "item.completed" if v["item"]["type"] == "agent_message" => {
+            Some(Event::Answer(v["item"]["text"].as_str()?.to_owned()))
+        }
+        "item.started" | "item.completed" => Some(Event::Activity(
+            v["item"]["type"].as_str().unwrap_or("activity").to_owned(),
+        )),
+        "error"
+            if v["message"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Reconnecting")) =>
+        {
+            Some(Event::Activity("Восстановление соединения".into()))
+        }
+        "error" => Some(Event::Error("Ошибка соединения с провайдером".into())),
+        "turn.failed" => Some(Event::Error("Провайдер не завершил запрос".into())),
+        _ => None,
+    }
+}
+fn valid_thread(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| {
+            if [8, 13, 18, 23].contains(&i) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+pub struct Run {
+    pub rx: Receiver<Event>,
+    pub cancel: Arc<AtomicBool>,
+}
+pub fn start(
+    workspace: PathBuf,
+    prompt: String,
+    resume: Option<String>,
+    write_access: bool,
+) -> Run {
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    thread::spawn(move || {
+        let result = run(workspace, prompt, resume, write_access, flag, tx.clone());
+        match result {
+            Ok(ok) => {
+                let _ = tx.send(Event::Finished(ok));
+            }
+            Err(e) => {
+                let _ = tx.send(Event::Error(e));
+                let _ = tx.send(Event::Finished(false));
+            }
+        }
+    });
+    Run { rx, cancel }
+}
+fn run(
+    workspace: PathBuf,
+    prompt: String,
+    resume: Option<String>,
+    write_access: bool,
+    cancel: Arc<AtomicBool>,
+    tx: Sender<Event>,
+) -> Result<bool, String> {
+    let workspace = workspace
+        .canonicalize()
+        .map_err(|e| format!("Workspace: {e}"))?;
+    if !workspace.is_dir() {
+        return Err("Workspace is not a directory".into());
+    }
+    let mut command = Command::new(if cfg!(windows) { "codex.cmd" } else { "codex" });
+    command
+        .arg("exec")
+        .arg("--json")
+        .arg("--ignore-user-config")
+        .arg("--skip-git-repo-check")
+        .arg("--sandbox")
+        .arg(if write_access {
+            "workspace-write"
+        } else {
+            "read-only"
+        });
+    if let Some(id) = resume {
+        if !valid_thread(&id) {
+            return Err("Invalid thread ID".into());
+        }
+        command.arg("resume").arg(id);
+    }
+    command
+        .arg("-")
+        .current_dir(workspace)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Cannot start Codex CLI: {e}. Install and sign in to Codex first."))?;
+    let mut stdin = child.stdin.take().ok_or("No stdin")?;
+    if let Err(e) = stdin.write_all(prompt.as_bytes()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e.to_string());
+    }
+    drop(stdin);
+    let stdout = child.stdout.take().ok_or("No stdout")?;
+    let stderr = child.stderr.take().ok_or("No stderr")?;
+    let out_tx = tx.clone();
+    let out_thread = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(event) = decode(&line) {
+                let _ = out_tx.send(event);
+            }
+        }
+    });
+    let err_tx = tx.clone();
+    let err_thread = thread::spawn(move || {
+        // Avoid storing raw diagnostic text which could contain private configuration.
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if line.to_lowercase().contains("error") {
+                let _ = err_tx.send(Event::Activity("Codex reported a diagnostic".into()));
+            }
+        }
+    });
+    let ok = loop {
+        if cancel.load(Ordering::Relaxed) {
+            // On Windows codex.cmd starts a child process; terminate its tree.
+            #[cfg(windows)]
+            {
+                let _ = Command::new("taskkill.exe")
+                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = tx.send(Event::Activity("Cancelled".into()));
+            break false;
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status.success();
+        }
+        thread::sleep(Duration::from_millis(80));
+    };
+    let _ = out_thread.join();
+    let _ = err_thread.join();
+    if !ok && !cancel.load(Ordering::Relaxed) {
+        let _ = tx.send(Event::Error(
+            "Codex exited unsuccessfully. Check sign-in and availability.".into(),
+        ));
+    }
+    Ok(ok)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parse_events() {
+        assert_eq!(
+            decode(r#"{"type":"item.completed","item":{"type":"agent_message","text":"hello"}}"#),
+            Some(Event::Answer("hello".into()))
+        );
+        assert_eq!(
+            decode(r#"{"type":"thread.started","thread_id":"id"}"#),
+            Some(Event::Thread("id".into()))
+        );
+        assert_eq!(decode("not json"), None);
+        assert_eq!(
+            decode(r#"{"type":"error","message":"Reconnecting... 2/5"}"#),
+            Some(Event::Activity("Восстановление соединения".into()))
+        );
+        assert!(valid_thread("12345678-1234-1234-1234-123456789abc"));
+        assert!(!valid_thread("&&evil"));
+    }
+
+    #[test]
+    #[ignore = "Requires installed, signed-in Codex CLI and consumes account allowance"]
+    fn live_provider_smoke() {
+        let dir = std::env::temp_dir().join(format!("rust-cos-smoke-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = start(
+            dir,
+            "Reply exactly RUST_COS_SMOKE_OK. Do not use tools or change files.".into(),
+            None,
+            false,
+        );
+        let until = std::time::Instant::now() + Duration::from_secs(90);
+        let mut answer = false;
+        let mut finished = false;
+        while let Some(remaining) = until.checked_duration_since(std::time::Instant::now()) {
+            match run.rx.recv_timeout(remaining) {
+                Ok(Event::Answer(s)) => answer |= s.trim() == "RUST_COS_SMOKE_OK",
+                Ok(Event::Finished(ok)) => {
+                    finished = ok;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        if !finished {
+            run.cancel.store(true, Ordering::Relaxed);
+        }
+        assert!(finished && answer, "Expected successful live response");
+    }
+}
