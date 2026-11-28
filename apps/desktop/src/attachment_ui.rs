@@ -19,7 +19,7 @@ enum Content {
     Error(String),
 }
 
-fn decode_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
+pub(super) fn decode_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;

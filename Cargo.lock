@@ -3079,12 +3079,14 @@ dependencies = [
 name = "rust-cos"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "eframe",
  "egui_commonmark",
  "image",
  "resvg",
  "rust-cos-core",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

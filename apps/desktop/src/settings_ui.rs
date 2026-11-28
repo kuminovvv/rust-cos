@@ -6,15 +6,17 @@ pub(super) enum Page {
     General,
     Connections,
     Mcp,
+    Desktop,
     Workspace,
     Data,
 }
 
 impl Page {
-    const ALL: [(Self, &'static str, &'static str); 5] = [
+    const ALL: [(Self, &'static str, &'static str); 6] = [
         (Self::General, "Общие", "settings-01"),
         (Self::Connections, "Подключения", "computer"),
         (Self::Mcp, "MCP", "file-02"),
+        (Self::Desktop, "Компьютер", "computer"),
         (Self::Workspace, "Рабочая папка", "folder-01"),
         (Self::Data, "Данные и история", "database-01"),
     ];
@@ -23,6 +25,7 @@ impl Page {
             Self::General => ("Общие", "Внешний вид и навигация приложения"),
             Self::Connections => ("Подключения", "Выберите, как Rust CoS работает с моделями"),
             Self::Mcp => ("MCP и инструменты", "Подключение внешних инструментов"),
+            Self::Desktop => ("Компьютер", "Локальные инструменты Windows"),
             Self::Workspace => ("Рабочая папка", "Папки проектов и права агента"),
             Self::Data => ("Данные и история", "Локальное хранение и импорт диалогов"),
         }
@@ -65,6 +68,9 @@ fn action(ui: &mut Ui, title: &str, detail: &str, label: &str) -> bool {
 
 impl App {
     pub(super) fn open_settings(&mut self, page: Page) {
+        if page != Page::Desktop {
+            self.desktop.clear();
+        }
         self.settings_page = page;
         self.settings_notice = None;
         self.settings = true;
@@ -140,6 +146,7 @@ impl App {
                                     let chat = self.current.as_ref().filter(|c| !c.archive && c.stream_account.is_some()).map(|c| c.id);
                                     if self.mcp.show(ui, &self.store, self.active.is_some(), chat) { leave = true; }
                                 },
+                                Page::Desktop => self.desktop.show(ui, self.active.is_some() || self.mcp.busy()),
                                 Page::Workspace => {
                                     group(ui, |ui| {
                                         ui.label(ui::section_title("Папка для новых чатов"));
@@ -203,5 +210,8 @@ impl App {
             });
         });
         self.settings = !dismissed && !leave;
+        if !self.settings || self.settings_page != Page::Desktop {
+            self.desktop.clear();
+        }
     }
 }

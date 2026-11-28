@@ -14,6 +14,8 @@ use std::{
 };
 mod attachment_ui;
 mod design;
+mod desktop_tools;
+mod desktop_ui;
 mod icons;
 mod mcp_ui;
 mod plan_ui;
@@ -23,7 +25,16 @@ mod ui;
 
 fn main() -> eframe::Result<()> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("--mcp-bridge")) {
+    let mode = args.next();
+    if mode.as_deref() == Some(std::ffi::OsStr::new(desktop_tools::ARG)) {
+        let code = if args.next().is_none() && desktop_tools::serve().is_ok() {
+            0
+        } else {
+            1
+        };
+        std::process::exit(code);
+    }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--mcp-bridge")) {
         let code = match args.next() {
             Some(path) if args.next().is_none() => {
                 if rust_cos_core::mcp::serve_agent_bridge(&PathBuf::from(path)).is_ok() {
@@ -82,6 +93,7 @@ struct App {
     settings_page: settings_ui::Page,
     settings_notice: Option<Result<String, String>>,
     mcp: mcp_ui::McpUi,
+    desktop: desktop_ui::DesktopUi,
     mcp_approval: Option<provider::Approval>,
     allow_write: bool,
     error: Option<String>,
@@ -216,6 +228,7 @@ impl App {
             settings_page: settings_ui::Page::General,
             settings_notice: None,
             mcp,
+            desktop: Default::default(),
             mcp_approval: None,
             allow_write: false,
             error: None,
@@ -532,6 +545,7 @@ impl App {
     fn send(&mut self) {
         if self.active.is_some()
             || self.mcp.busy()
+            || self.desktop.busy()
             || (self.prompt.trim().is_empty() && self.pending_attachments.is_empty())
         {
             return;
@@ -758,18 +772,25 @@ impl eframe::App for App {
         self.plan.poll(&self.store);
         self.stream.poll(ctx);
         self.mcp.poll();
-        if (self.active.is_some() || self.stream.busy() || self.mcp.busy())
+        self.desktop.poll(ctx);
+        if (self.active.is_some() || self.stream.busy() || self.mcp.busy() || self.desktop.busy())
             && ctx.input(|i| i.viewport().close_requested())
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = true;
             self.stream.cancel();
             self.mcp.cancel();
+            self.desktop.clear();
             if let Some((_, run)) = &self.active {
                 run.cancel.store(true, Ordering::Relaxed);
             }
         }
-        if self.closing && self.active.is_none() && !self.stream.busy() && !self.mcp.busy() {
+        if self.closing
+            && self.active.is_none()
+            && !self.stream.busy()
+            && !self.mcp.busy()
+            && !self.desktop.busy()
+        {
             self.persist_preferences();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -779,6 +800,7 @@ impl eframe::App for App {
             || self.plan.busy()
             || self.stream.busy()
             || self.mcp.busy()
+            || self.desktop.busy()
         {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
