@@ -11,8 +11,8 @@ MIT license, third-party notices apply to reused components. No upstream source 
 | Goal/Loop | src/main/goal.ts, goal-review.ts, goal-reviewer.ts | planned |
 | Compact/Resume | src/main/session/handoff.ts, continuation.ts | planned |
 | Workers and task plan | README, src/main/mcp/plan-tool.ts | planned |
-| Projects, model controls, permissions | README, docs/setup.md | persistent project catalog, scoped read/write toggle; model controls pending |
+| Projects, model controls, permissions | README, docs/setup.md | persistent project catalog, scoped read/write toggle, dynamic Codex model catalog and reasoning controls |
 | Browser control | src/main/mcp/tools-browser.ts | planned |
 | Notifications, skills, plugins, pets, localization | README | inventory pending |
 | Local control API | docs/setup.md | planned |
-| Official Codex agent provider | separate official CLI, not original CoS | live read-only project access and same-thread resume verified; real UTF-8 text and PNG attachment request passed; model controls and streaming pending |
+| Official Codex agent provider | separate official CLI, not original CoS | live read-only project access and same-thread resume verified; real UTF-8 text and PNG attachment request passed; explicit model/effort request passed; streaming pending |

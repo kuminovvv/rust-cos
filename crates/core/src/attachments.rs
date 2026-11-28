@@ -36,6 +36,10 @@ pub struct AttachmentInfo {
 }
 
 impl Attachment {
+    pub fn is_image(&self) -> bool {
+        self.kind != Kind::Text
+    }
+
     pub fn load(path: &Path) -> Result<Self, String> {
         let name = path
             .file_name()

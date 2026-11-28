@@ -3,6 +3,7 @@ use std::path::Path;
 
 pub mod attachments;
 pub mod import;
+pub mod models;
 pub mod provider;
 
 #[derive(Debug, Clone)]

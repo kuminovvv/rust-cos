@@ -1043,7 +1043,21 @@ impl App {
                                             self.send();
                                         }
                                     }
-                                    ui.label(RichText::new("Codex CLI").size(12.0).color(p.text));
+                                    if ui
+                                        .add_enabled(
+                                            self.active.is_none(),
+                                            Button::new(
+                                                RichText::new(self.model_label())
+                                                    .size(12.0)
+                                                    .color(p.text),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .on_hover_text("Модель и уровень рассуждений")
+                                        .clicked()
+                                    {
+                                        self.open_models();
+                                    }
                                 });
                             });
                         });

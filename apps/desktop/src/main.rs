@@ -2,10 +2,16 @@
 use eframe::egui::{self, TextEdit};
 use rust_cos_core::{
     attachments::{Attachment, MAX_ATTACHMENTS},
+    models::{self, Model, Options},
     provider::{self, Event, Run},
     Chat, Message, Store,
 };
-use std::{collections::HashMap, path::PathBuf, sync::atomic::Ordering, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{atomic::Ordering, mpsc},
+    time::Duration,
+};
 mod icons;
 mod ui;
 
@@ -68,6 +74,11 @@ struct App {
     export_picker: Option<(i64, String)>,
     pending_attachments: Vec<Attachment>,
     attachment_drafts: HashMap<i64, Vec<Attachment>>,
+    provider_options: Options,
+    models: Vec<Model>,
+    model_request: Option<mpsc::Receiver<Result<Vec<Model>, String>>>,
+    model_error: Option<String>,
+    model_picker: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +144,18 @@ impl App {
             .flatten()
             .filter(|p| PathBuf::from(p).is_dir())
             .unwrap_or_else(|| workspace.display().to_string());
+        let provider_options = Options {
+            model: store
+                .setting("codex_model")
+                .ok()
+                .flatten()
+                .filter(|s| !s.is_empty()),
+            effort: store
+                .setting("codex_effort")
+                .ok()
+                .flatten()
+                .filter(|s| !s.is_empty()),
+        };
         let mut s = Self {
             store,
             chats: vec![],
@@ -164,6 +187,11 @@ impl App {
             export_picker: None,
             pending_attachments: Vec::new(),
             attachment_drafts: HashMap::new(),
+            provider_options,
+            models: Vec::new(),
+            model_request: None,
+            model_error: None,
+            model_picker: false,
         };
         s.reload();
         if let Some(id) = s.chats.first().map(|c| c.id) {
@@ -307,6 +335,81 @@ impl App {
             folder.join(format!("chat-{id}.md")).display().to_string(),
         ));
     }
+    fn refresh_models(&mut self) {
+        if self.model_request.is_some() || self.active.is_some() {
+            return;
+        }
+        let workspace = self
+            .current
+            .as_ref()
+            .filter(|c| !c.archive)
+            .map(|c| c.workspace.clone())
+            .unwrap_or_else(|| self.workspace.clone());
+        let workspace = PathBuf::from(workspace);
+        let (tx, rx) = mpsc::channel();
+        self.model_request = Some(rx);
+        self.models.clear();
+        self.model_error = None;
+        std::thread::spawn(move || {
+            let _ = tx.send(models::discover(&workspace));
+        });
+    }
+    fn poll_models(&mut self) {
+        let Some(rx) = &self.model_request else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("Не удалось получить каталог моделей".into())
+            }
+        };
+        self.model_request = None;
+        match result {
+            Ok(models) => self.models = models,
+            Err(error) => self.model_error = Some(error),
+        }
+    }
+    fn open_models(&mut self) {
+        self.model_picker = true;
+        if self.models.is_empty() && self.model_error.is_none() {
+            self.refresh_models();
+        }
+    }
+    fn save_model_options(&mut self, options: Options) {
+        if let Err(e) = self
+            .store
+            .set_setting("codex_model", options.model.as_deref().unwrap_or(""))
+            .and_then(|_| {
+                self.store
+                    .set_setting("codex_effort", options.effort.as_deref().unwrap_or(""))
+            })
+        {
+            self.model_error = Some(e.to_string());
+            return;
+        }
+        self.provider_options = options;
+        self.error = None;
+    }
+    fn model_label(&self) -> String {
+        match &self.provider_options.model {
+            Some(id) => {
+                let name = self
+                    .models
+                    .iter()
+                    .find(|m| &m.id == id)
+                    .map(|m| m.name.as_str())
+                    .unwrap_or(id);
+                if let Some(effort) = &self.provider_options.effort {
+                    format!("{name} · {effort}")
+                } else {
+                    name.into()
+                }
+            }
+            None => "Codex · Авто".into(),
+        }
+    }
     fn send(&mut self) {
         if self.active.is_some()
             || (self.prompt.trim().is_empty() && self.pending_attachments.is_empty())
@@ -344,6 +447,14 @@ impl App {
             );
             return;
         }
+        if let Err(error) = self.provider_options.validate(
+            &self.models,
+            self.pending_attachments.iter().any(Attachment::is_image),
+        ) {
+            self.error = Some(error);
+            self.open_models();
+            return;
+        }
         self.error = None;
         if let Err(e) =
             self.store
@@ -359,12 +470,13 @@ impl App {
         self.status = "Агент работает…".into();
         self.active = Some((
             id,
-            provider::start_with_attachments(
+            provider::start_configured(
                 PathBuf::from(chat.workspace),
                 prompt,
                 chat.thread,
                 self.allow_write,
                 attachments,
+                self.provider_options.clone(),
             ),
         ));
     }
@@ -425,6 +537,7 @@ impl eframe::App for App {
             ui::configure_style(ctx, self.dark);
         }
         self.poll();
+        self.poll_models();
         if self.active.is_some() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = true;
@@ -437,7 +550,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if self.active.is_some() {
+        if self.active.is_some() || self.model_request.is_some() {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
         self.render_workspace(ctx);
@@ -459,6 +572,7 @@ impl eframe::App for App {
                 ui.separator();
                 ui.heading("Подключение");
                 ui.label("Используется установленный официальный Codex CLI. Вход выполняется через codex login. Это агент, не обычный чат ChatGPT.");
+                if ui.button(self.model_label()).clicked(){self.open_models();}
                 if ui.button("Открыть ChatGPT в браузере").clicked(){ctx.open_url(egui::OpenUrl::new_tab("https://chatgpt.com/"))}
                 ui.label("Локальная история: %LOCALAPPDATA%/RustCoS/history.sqlite");
                 ui.separator();
@@ -475,6 +589,46 @@ impl eframe::App for App {
                 }
             });
             self.settings = open;
+        }
+        if self.model_picker {
+            let mut open = true;
+            let mut options = self.provider_options.clone();
+            egui::Window::new("Модель Codex").open(&mut open).collapsible(false).default_width(420.0).show(ctx, |ui| {
+                ui.label("Каталог официального Codex. Доступность при отправке проверяет провайдер.");
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(self.model_request.is_none() && self.active.is_none(), egui::Button::new("Обновить список")).clicked() { self.refresh_models(); }
+                    if self.model_request.is_some() { ui.spinner(); ui.label("Загрузка моделей…"); }
+                });
+                if let Some(error) = &self.model_error { ui.label(error); }
+                if self.active.is_some() { ui.label("Настройки доступны после завершения запроса."); }
+                ui.add_enabled_ui(self.active.is_none(), |ui| {
+                    ui.separator();
+                    if ui.selectable_label(options.model.is_none(), "Автоматически (Codex)").clicked() { options = Options::default(); }
+                    egui::ScrollArea::vertical().max_height(230.0).show(ui, |ui| {
+                        for model in &self.models {
+                            let title = if model.default { format!("{} · по умолчанию", model.name) } else { model.name.clone() };
+                            if ui.selectable_label(options.model.as_ref() == Some(&model.id), title).on_hover_text(&model.id).clicked() && options.model.as_ref() != Some(&model.id) {
+                                options.model = Some(model.id.clone());
+                                options.effort = None;
+                            }
+                        }
+                    });
+                    if let Some(model) = self.models.iter().find(|m| options.model.as_ref() == Some(&m.id)) {
+                        ui.separator();
+                        ui.label("Уровень рассуждений");
+                        if ui.selectable_label(options.effort.is_none(), format!("По умолчанию ({})", model.default_effort)).clicked() { options.effort = None; }
+                        ui.horizontal_wrapped(|ui| {
+                            for effort in &model.efforts {
+                                if ui.selectable_label(options.effort.as_ref() == Some(effort), effort).clicked() { options.effort = Some(effort.clone()); }
+                            }
+                        });
+                    } else if options.model.is_some() {
+                        ui.label("Сохранённая модель не подтверждена текущим каталогом. Обновите список или выберите автоматический режим.");
+                    }
+                });
+                if options != self.provider_options { self.save_model_options(options); }
+            });
+            self.model_picker = open;
         }
         if self.confirm_delete {
             egui::Window::new("Удалить локальный чат?")

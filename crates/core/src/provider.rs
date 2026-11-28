@@ -1,5 +1,6 @@
 //! Official Codex CLI integration, distinct from regular ChatGPT.
 use crate::attachments::{Attachment, Kind};
+use crate::models::Options;
 use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Write},
@@ -89,6 +90,24 @@ pub fn start_with_attachments(
     write_access: bool,
     attachments: Vec<Attachment>,
 ) -> Run {
+    start_configured(
+        workspace,
+        prompt,
+        resume,
+        write_access,
+        attachments,
+        Options::default(),
+    )
+}
+
+pub fn start_configured(
+    workspace: PathBuf,
+    prompt: String,
+    resume: Option<String>,
+    write_access: bool,
+    attachments: Vec<Attachment>,
+    options: Options,
+) -> Run {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
@@ -99,6 +118,7 @@ pub fn start_with_attachments(
             resume,
             write_access,
             attachments,
+            options,
             flag,
             tx.clone(),
         );
@@ -114,12 +134,14 @@ pub fn start_with_attachments(
     });
     Run { rx, cancel }
 }
+#[allow(clippy::too_many_arguments)]
 fn run(
     workspace: PathBuf,
     prompt: String,
     resume: Option<String>,
     write_access: bool,
     attachments: Vec<Attachment>,
+    options: Options,
     cancel: Arc<AtomicBool>,
     tx: Sender<Event>,
 ) -> Result<bool, String> {
@@ -170,6 +192,7 @@ fn run(
         } else {
             "read-only"
         });
+    command.args(options.args()?);
     if let Some(id) = resume {
         if !valid_thread(&id) {
             return Err("Invalid thread ID".into());
@@ -224,18 +247,7 @@ fn run(
     let ok = loop {
         if cancel.load(Ordering::Relaxed) {
             // On Windows codex.cmd starts a child process; terminate its tree.
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new("taskkill.exe")
-                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
-                    .creation_flags(0x08000000)
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+            terminate_child(&mut child);
             let _ = tx.send(Event::Activity("Остановлено пользователем".into()));
             break false;
         }
@@ -252,6 +264,23 @@ fn run(
         ));
     }
     Ok(ok)
+}
+pub(crate) fn terminate_child(child: &mut std::process::Child) {
+    if child.try_wait().ok().flatten().is_some() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill.exe")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .creation_flags(0x08000000)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 #[cfg(test)]
 mod tests {
