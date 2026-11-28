@@ -29,9 +29,23 @@ pub fn decode(line: &str) -> Option<Event> {
         "item.completed" if v["item"]["type"] == "agent_message" => {
             Some(Event::Answer(v["item"]["text"].as_str()?.to_owned()))
         }
-        "item.started" | "item.completed" => Some(Event::Activity(
-            v["item"]["type"].as_str().unwrap_or("activity").to_owned(),
-        )),
+        "item.started" | "item.completed" => {
+            let kind = match v["item"]["type"].as_str().unwrap_or("") {
+                "command_execution" => "Команда терминала",
+                "file_change" => "Изменение файлов",
+                "mcp_tool_call" => "Вызов MCP",
+                "web_search" => "Поиск в интернете",
+                "reasoning" => "Анализ задачи",
+                "todo_list" => "План задач",
+                _ => "Работа агента",
+            };
+            let phase = if v["type"] == "item.started" {
+                "выполняется"
+            } else {
+                "завершено"
+            };
+            Some(Event::Activity(format!("{kind} · {phase}")))
+        }
         "error"
             if v["message"]
                 .as_str()
@@ -149,7 +163,7 @@ fn run(
         // Avoid storing raw diagnostic text which could contain private configuration.
         for line in BufReader::new(stderr).lines().map_while(Result::ok) {
             if line.to_lowercase().contains("error") {
-                let _ = err_tx.send(Event::Activity("Codex reported a diagnostic".into()));
+                let _ = err_tx.send(Event::Activity("Codex сообщил о диагностике".into()));
             }
         }
     });
@@ -158,15 +172,17 @@ fn run(
             // On Windows codex.cmd starts a child process; terminate its tree.
             #[cfg(windows)]
             {
+                use std::os::windows::process::CommandExt;
                 let _ = Command::new("taskkill.exe")
                     .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .creation_flags(0x08000000)
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status();
             }
             let _ = child.kill();
             let _ = child.wait();
-            let _ = tx.send(Event::Activity("Cancelled".into()));
+            let _ = tx.send(Event::Activity("Остановлено пользователем".into()));
             break false;
         }
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -234,5 +250,42 @@ mod tests {
             run.cancel.store(true, Ordering::Relaxed);
         }
         assert!(finished && answer, "Expected successful live response");
+    }
+
+    #[test]
+    #[ignore = "Requires installed signed-in Codex CLI; two real requests"]
+    fn live_project_read_and_resume() {
+        fn collect(run: Run) -> (String, String) {
+            let until = std::time::Instant::now() + Duration::from_secs(90);
+            let mut thread = String::new();
+            let mut answer = String::new();
+            while let Some(remaining) = until.checked_duration_since(std::time::Instant::now()) {
+                match run.rx.recv_timeout(remaining) {
+                    Ok(Event::Thread(id)) => thread = id,
+                    Ok(Event::Answer(text)) => answer = text,
+                    Ok(Event::Finished(true)) => return (thread, answer),
+                    Ok(Event::Finished(false)) => panic!("Provider failed"),
+                    Ok(Event::Error(e)) => eprintln!("{e}"),
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            run.cancel.store(true, Ordering::Relaxed);
+            panic!("Provider timed out")
+        }
+        let dir = std::env::temp_dir().join(format!("rust-cos-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = format!("RUST_COS_CONTEXT_{}", std::process::id());
+        std::fs::write(dir.join("marker.txt"), &marker).unwrap();
+        let (id,answer)=collect(start(dir.clone(),"Read marker.txt in the current project using a read-only tool. Reply exactly its contents and remember them for the next turn. Do not modify files.".into(),None,false));
+        assert!(valid_thread(&id));
+        assert_eq!(answer.trim(), marker);
+        let (resumed,answer)=collect(start(dir.clone(),"Repeat the marker from the preceding turn exactly. Do not use tools or read files in this turn.".into(),Some(id.clone()),false));
+        assert_eq!(resumed, id);
+        assert_eq!(answer.trim(), marker);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("marker.txt")).unwrap(),
+            marker
+        );
     }
 }

@@ -7,12 +7,12 @@ MIT license, third-party notices apply to reused components. No upstream source 
 | Browser extension | extension/manifest.json, extension/content.js | unresolved; regular ChatGPT integration is not a public automation API |
 | Local bridge | src/main/bridge.ts, bridge-ports.ts | planned |
 | MCP tools | src/main/mcp/tools-core.ts, tools-desktop-windows.ts, server.ts | planned |
-| Sessions | src/main/session/recorder.ts, read-model.ts, bookmarks.ts, markdown-export.ts | storage prototype |
+| Sessions | src/main/session/recorder.ts, read-model.ts, bookmarks.ts, markdown-export.ts | local history, import, search, rename and Markdown export; bookmarks/branches pending |
 | Goal/Loop | src/main/goal.ts, goal-review.ts, goal-reviewer.ts | planned |
 | Compact/Resume | src/main/session/handoff.ts, continuation.ts | planned |
 | Workers and task plan | README, src/main/mcp/plan-tool.ts | planned |
-| Projects, model controls, permissions | README, docs/setup.md | planned |
+| Projects, model controls, permissions | README, docs/setup.md | persistent project catalog, scoped read/write toggle; model controls pending |
 | Browser control | src/main/mcp/tools-browser.ts | planned |
 | Notifications, skills, plugins, pets, localization | README | inventory pending |
 | Local control API | docs/setup.md | planned |
-| Official Codex agent provider | separate official CLI, not original CoS | prototype |
+| Official Codex agent provider | separate official CLI, not original CoS | live read-only project access and same-thread resume verified |

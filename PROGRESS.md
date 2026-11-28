@@ -14,4 +14,8 @@ Accepted: 0% (0/15). In development: 00 Audit; preliminary native prototype and 
 
 - Replaced the custom application icons with 21 Hugeicons Stroke Rounded SVG assets, cached in Pictures/icons and embedded locally in Rust. Both themes visually checked. All bundled SVGs pass the rendering test.
 
-Next: user visual review, rich message rendering, decide final UI framework and supported regular ChatGPT provider route, complete parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
+- Adopted 25 public OpenAI Apps SDK UI icons. User approved the icon direction.
+- Daily-use functionality: persistent project catalog and preferences, native file dialogs dispatched off the UI thread, Markdown rendering, chat rename/export, in-memory per-chat drafts, shortcuts, localized agent activity, close-time cancellation.
+- Real Codex integration test passed: read-only project file access, same-thread resume, correct marker returned in both turns, test file unchanged. Seven offline tests passed. Installed build verified by SHA-256; theme survived restart, new chat and rename checked in GUI.
+
+Next: validate native file-picker selection and export end to end, attachments, provider/model controls, streaming, MCP and sync; complete provider and UI architecture acceptance and parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.

@@ -4,7 +4,12 @@ use rust_cos_core::{
     provider::{self, Event, Run},
     Chat, Message, Store,
 };
-use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{atomic::Ordering, mpsc},
+    time::Duration,
+};
 mod icons;
 mod ui;
 
@@ -23,14 +28,15 @@ fn main() -> eframe::Result<()> {
         opts,
         Box::new(|cc| {
             ui::configure_fonts(&cc.egui_ctx);
-            ui::configure_style(&cc.egui_ctx, true);
             let dir = std::env::var_os("LOCALAPPDATA")
                 .map(PathBuf::from)
                 .unwrap_or_else(std::env::temp_dir)
                 .join("RustCoS");
             std::fs::create_dir_all(dir.join("workspace"))?;
             let store = Store::open(dir.join("history.sqlite"))?;
-            Ok(Box::new(App::new(store, dir.join("workspace"))))
+            let app = App::new(store, dir.join("workspace"));
+            ui::configure_style(&cc.egui_ctx, app.dark);
+            Ok(Box::new(app))
         }),
     )
 }
@@ -56,10 +62,32 @@ struct App {
     confirm_delete: bool,
     import_path: String,
     import_account: String,
+    projects: Vec<String>,
+    markdown: egui_commonmark::CommonMarkCache,
+    drafts: HashMap<i64, String>,
+    rename: Option<(i64, String)>,
+    saved_preferences: (bool, bool, bool, String),
+    closing: bool,
+    file_dialog: Option<mpsc::Receiver<DialogResult>>,
+}
+
+enum DialogResult {
+    Project(Option<PathBuf>, bool),
+    Import(Option<PathBuf>),
+    Export(Result<bool, String>),
 }
 
 impl App {
     fn new(store: Store, workspace: PathBuf) -> Self {
+        let dark = store.setting("theme").ok().flatten().as_deref() != Some("light");
+        let sidebar = store.setting("sidebar").ok().flatten().as_deref() != Some("0");
+        let inspector = store.setting("inspector").ok().flatten().as_deref() != Some("0");
+        let workspace = store
+            .setting("workspace")
+            .ok()
+            .flatten()
+            .filter(|p| PathBuf::from(p).is_dir())
+            .unwrap_or_else(|| workspace.display().to_string());
         let mut s = Self {
             store,
             chats: vec![],
@@ -68,12 +96,12 @@ impl App {
             messages: vec![],
             search: String::new(),
             prompt: String::new(),
-            workspace: workspace.display().to_string(),
+            workspace: workspace.clone(),
             status: "Готово к работе".into(),
             active: None,
-            dark: true,
-            sidebar: true,
-            inspector: true,
+            dark,
+            sidebar,
+            inspector,
             focus_search: false,
             settings: false,
             allow_write: false,
@@ -81,6 +109,13 @@ impl App {
             confirm_delete: false,
             import_path: String::new(),
             import_account: String::new(),
+            projects: vec![],
+            markdown: Default::default(),
+            drafts: HashMap::new(),
+            rename: None,
+            saved_preferences: (dark, sidebar, inspector, workspace),
+            closing: false,
+            file_dialog: None,
         };
         s.reload();
         if let Some(id) = s.chats.first().map(|c| c.id) {
@@ -93,8 +128,20 @@ impl App {
             Ok(v) => self.chats = v,
             Err(e) => self.error = Some(e.to_string()),
         }
+        match self.store.projects() {
+            Ok(v) => self.projects = v,
+            Err(e) => self.error = Some(e.to_string()),
+        }
     }
     fn select(&mut self, id: i64) {
+        if self.selected != Some(id) {
+            if let Some(previous) = self.selected {
+                self.drafts
+                    .insert(previous, std::mem::take(&mut self.prompt));
+            }
+            self.prompt = self.drafts.remove(&id).unwrap_or_default();
+            self.allow_write = false;
+        }
         self.selected = Some(id);
         self.current = self
             .store
@@ -108,6 +155,11 @@ impl App {
         }
     }
     fn new_chat(&mut self) {
+        if !PathBuf::from(&self.workspace).is_dir() {
+            self.error = Some("Выберите существующую рабочую папку в настройках.".into());
+            self.settings = true;
+            return;
+        }
         match self.store.new_chat(&self.workspace) {
             Ok(id) => {
                 self.search.clear();
@@ -117,12 +169,120 @@ impl App {
             Err(e) => self.error = Some(e.to_string()),
         }
     }
+
+    fn choose_project(&mut self, start_chat: bool) {
+        self.open_dialog(move || {
+            DialogResult::Project(
+                rfd::FileDialog::new()
+                    .set_title("Выберите папку проекта")
+                    .pick_folder(),
+                start_chat,
+            )
+        });
+    }
+
+    fn open_dialog(&mut self, task: impl FnOnce() -> DialogResult + Send + 'static) {
+        if self.file_dialog.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(task());
+        });
+        self.file_dialog = Some(rx);
+    }
+
+    fn poll_dialog(&mut self) {
+        let Some(rx) = &self.file_dialog else { return };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.file_dialog = None;
+                self.error = Some("Не удалось открыть файловый диалог.".into());
+                return;
+            }
+        };
+        self.file_dialog = None;
+        match result {
+            DialogResult::Project(Some(path), start_chat) => {
+                self.add_project_path(path, start_chat)
+            }
+            DialogResult::Import(Some(path)) => self.import_path = path.display().to_string(),
+            DialogResult::Export(Ok(true)) => self.status = "Чат экспортирован".into(),
+            DialogResult::Export(Err(e)) => self.error = Some(e),
+            _ => {}
+        }
+    }
+
+    fn add_project_path(&mut self, path: PathBuf, start_chat: bool) {
+        let path = path.display().to_string();
+        if let Err(e) = self.store.add_project(&path) {
+            self.error = Some(e.to_string());
+            return;
+        }
+        self.workspace = path;
+        self.error = None;
+        self.reload();
+        if start_chat {
+            self.new_chat();
+        }
+    }
+
+    fn persist_preferences(&mut self) {
+        let now = (
+            self.dark,
+            self.sidebar,
+            self.inspector,
+            self.workspace.clone(),
+        );
+        if now == self.saved_preferences {
+            return;
+        }
+        let values = [
+            ("theme", if now.0 { "dark" } else { "light" }),
+            ("sidebar", if now.1 { "1" } else { "0" }),
+            ("inspector", if now.2 { "1" } else { "0" }),
+            ("workspace", now.3.as_str()),
+        ];
+        for (key, value) in values {
+            if let Err(e) = self.store.set_setting(key, value) {
+                self.error = Some(e.to_string());
+                return;
+            }
+        }
+        self.saved_preferences = now;
+    }
+
+    fn export_chat(&mut self, id: i64) {
+        let result = self.store.export_markdown(id).map_err(|e| e.to_string());
+        match result {
+            Ok(md) => {
+                self.open_dialog(move || {
+                    let result = rfd::FileDialog::new()
+                        .set_title("Экспорт чата")
+                        .add_filter("Markdown", &["md"])
+                        .set_file_name(format!("chat-{id}.md"))
+                        .save_file()
+                        .map_or(Ok(false), |path| {
+                            std::fs::write(path, md)
+                                .map(|_| true)
+                                .map_err(|e| e.to_string())
+                        });
+                    DialogResult::Export(result)
+                });
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
     fn send(&mut self) {
         if self.active.is_some() || self.prompt.trim().is_empty() {
             return;
         }
         if self.selected.is_none() {
-            self.new_chat()
+            let draft = std::mem::take(&mut self.prompt);
+            self.new_chat();
+            self.prompt = draft;
         }
         let Some(id) = self.selected else { return };
         let Some(chat) = self
@@ -136,6 +296,12 @@ impl App {
         let prompt = self.prompt.trim().to_owned();
         if chat.archive {
             self.error = Some("Импортированные чаты доступны только для чтения.".into());
+            return;
+        }
+        if !PathBuf::from(&chat.workspace).is_dir() {
+            self.error = Some(
+                "Рабочая папка этого чата недоступна. Создайте чат в существующей папке.".into(),
+            );
             return;
         }
         self.error = None;
@@ -214,16 +380,37 @@ impl eframe::App for App {
             ui::configure_style(ctx, self.dark);
         }
         self.poll();
-        if self.active.is_some() {
+        self.poll_dialog();
+        if self.active.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.closing = true;
+            if let Some((_, run)) = &self.active {
+                run.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        if self.closing && self.active.is_none() {
+            self.persist_preferences();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if self.active.is_some() || self.file_dialog.is_some() {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
         self.render_workspace(ctx);
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::N)) {
+            self.new_chat();
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::F)) {
+            self.sidebar = true;
+            self.focus_search = true;
+        }
         if self.settings {
             let mut open = true;
             egui::Window::new("Настройки").open(&mut open).collapsible(false).default_width(490.0).show(ctx,|ui|{
                 ui.heading("Рабочее пространство");
                 ui.label("Папка для новых чатов. Старые чаты сохраняют исходную папку.");
                 ui.text_edit_singleline(&mut self.workspace);
+                if ui.button("Выбрать папку…").clicked(){self.choose_project(false);}
                 ui.checkbox(&mut self.allow_write,"Разрешить Codex запись в рабочую папку");
                 ui.separator();
                 ui.heading("Подключение");
@@ -235,6 +422,9 @@ impl eframe::App for App {
                 ui.label("Укажите извлечённый файл conversations.json из официального экспорта. Импортируется текст текущей ветки. Вложения и альтернативные ветки пока не поддерживаются.");
                 ui.add(TextEdit::singleline(&mut self.import_account).hint_text("Название аккаунта"));
                 ui.add(TextEdit::singleline(&mut self.import_path).hint_text("Путь к conversations.json"));
+                if ui.button("Выбрать файл…").clicked(){
+                    self.open_dialog(||DialogResult::Import(rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()));
+                }
                 if ui.add_enabled(self.active.is_none() && !self.import_path.trim().is_empty() && !self.import_account.trim().is_empty(),egui::Button::new("Импортировать локально")).clicked(){
                     let result=std::fs::read_to_string(self.import_path.trim()).map_err(|e|e.to_string()).and_then(|json|self.store.import_archive(&json,&self.import_account));
                     match result {Ok(n)=>{self.status=format!("Импортировано чатов: {n}");self.error=None;self.reload()},Err(e)=>self.error=Some(e)}
@@ -259,6 +449,9 @@ impl eframe::App for App {
                                     self.selected = None;
                                     self.current = None;
                                     self.messages.clear();
+                                    self.prompt.clear();
+                                    self.drafts.remove(&id);
+                                    self.allow_write = false;
                                     self.reload();
                                 }
                             }
@@ -267,5 +460,39 @@ impl eframe::App for App {
                     });
                 });
         }
+        if let Some((id, mut title)) = self.rename.take() {
+            let mut keep = true;
+            egui::Window::new("Переименовать чат")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.text_edit_singleline(&mut title);
+                    ui.horizontal(|ui| {
+                        if ui.button("Отмена").clicked() {
+                            keep = false;
+                        }
+                        if ui
+                            .add_enabled(!title.trim().is_empty(), egui::Button::new("Сохранить"))
+                            .clicked()
+                        {
+                            match self.store.rename_chat(id, &title) {
+                                Ok(true) => {
+                                    keep = false;
+                                    self.reload();
+                                    if self.selected == Some(id) {
+                                        self.select(id);
+                                    }
+                                }
+                                Ok(false) => self.error = Some("Чат не найден".into()),
+                                Err(e) => self.error = Some(e.to_string()),
+                            }
+                        }
+                    });
+                });
+            if keep {
+                self.rename = Some((id, title));
+            }
+        }
+        self.persist_preferences();
     }
 }

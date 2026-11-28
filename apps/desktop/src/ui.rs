@@ -529,6 +529,11 @@ impl App {
                     }
                     ui.add_space(12.0);
                     let mut groups: BTreeMap<&str, Vec<&rust_cos_core::Chat>> = BTreeMap::new();
+                    if self.search.trim().is_empty() {
+                        for path in &self.projects {
+                            groups.entry(path).or_default();
+                        }
+                    }
                     for chat in self
                         .chats
                         .iter()
@@ -538,13 +543,24 @@ impl App {
                     }
                     let mut choose = None;
                     let mut new_workspace = None;
+                    let mut add_project = false;
+                    let mut rename_chat = None;
+                    let mut export_chat = None;
                     ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .min_scrolled_height(0.0)
                         .max_height((ui.available_height() - 28.0).max(0.0))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            caption(ui, "Проекты", p);
+                            ui.horizontal(|ui| {
+                                caption(ui, "Проекты", p);
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if icon(ui, "add-01", "Добавить проект").clicked()
+                                    {
+                                        add_project = true;
+                                    }
+                                });
+                            });
                             if groups.is_empty() {
                                 ui.label(
                                     RichText::new("Нет рабочих проектов")
@@ -586,18 +602,27 @@ impl App {
                                     }
                                 });
                                 if expanded {
-                                    for chat in chats.iter().take(8) {
-                                        if row(
+                                    for chat in chats {
+                                        let response = row(
                                             ui,
                                             &chat.title,
                                             self.selected == Some(chat.id),
                                             14.0,
                                             p,
-                                        )
-                                        .clicked()
-                                        {
+                                        );
+                                        if response.clicked() {
                                             choose = Some(chat.id);
                                         }
+                                        response.context_menu(|ui| {
+                                            if ui.button("Переименовать").clicked() {
+                                                rename_chat = Some((chat.id, chat.title.clone()));
+                                                ui.close_menu();
+                                            }
+                                            if ui.button("Экспорт Markdown…").clicked() {
+                                                export_chat = Some(chat.id);
+                                                ui.close_menu();
+                                            }
+                                        });
                                     }
                                 }
                                 ui.add_space(5.0);
@@ -605,18 +630,27 @@ impl App {
                             ui.add_space(12.0);
                             caption(ui, "Недавние", p);
                             for chat in &self.chats {
-                                if row(
+                                let response = row(
                                     ui,
                                     &chat.title,
                                     self.selected == Some(chat.id)
                                         && (chat.archive || chat.workspace.is_empty()),
                                     0.0,
                                     p,
-                                )
-                                .clicked()
-                                {
+                                );
+                                if response.clicked() {
                                     choose = Some(chat.id);
                                 }
+                                response.context_menu(|ui| {
+                                    if ui.button("Переименовать").clicked() {
+                                        rename_chat = Some((chat.id, chat.title.clone()));
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Экспорт Markdown…").clicked() {
+                                        export_chat = Some(chat.id);
+                                        ui.close_menu();
+                                    }
+                                });
                             }
                             if self.chats.is_empty() {
                                 ui.label(
@@ -636,6 +670,15 @@ impl App {
                     if let Some(path) = new_workspace {
                         self.workspace = path;
                         self.new_chat();
+                    }
+                    if add_project {
+                        self.choose_project(true);
+                    }
+                    if let Some(value) = rename_chat {
+                        self.rename = Some(value);
+                    }
+                    if let Some(id) = export_chat {
+                        self.export_chat(id);
                     }
                     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                         ui.label(
@@ -689,6 +732,17 @@ impl App {
                             ui.menu_image_button(
                                 super::icons::image(ui, "more-horizontal", 18.0, p.muted),
                                 |ui| {
+                                    if let Some(chat) = &self.current {
+                                        if ui.button("Переименовать").clicked() {
+                                            self.rename = Some((chat.id, chat.title.clone()));
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("Экспорт Markdown…").clicked() {
+                                            let id = chat.id;
+                                            self.export_chat(id);
+                                            ui.close_menu();
+                                        }
+                                    }
                                     if ui.button("Настройки").clicked() {
                                         self.settings = true;
                                         ui.close_menu();
@@ -780,11 +834,21 @@ impl App {
                                             RichText::new("Система").size(12.0).color(p.muted),
                                         );
                                     }
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&msg.content).size(14.0))
+                                    if msg.role == "assistant" {
+                                        egui_commonmark::CommonMarkViewer::new().show(
+                                            ui,
+                                            &mut self.markdown,
+                                            &msg.content,
+                                        );
+                                    } else {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&msg.content).size(14.0),
+                                            )
                                             .wrap()
                                             .selectable(true),
-                                    );
+                                        );
+                                    }
                                     if icon(ui, "copy-01", "Копировать сообщение").clicked()
                                     {
                                         ctx.copy_text(msg.content.clone());
