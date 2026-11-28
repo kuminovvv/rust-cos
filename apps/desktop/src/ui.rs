@@ -1230,6 +1230,10 @@ impl App {
                                             self.open_settings(super::settings_ui::Page::Workspace);
                                             ui.close_menu();
                                         }
+                                        if !plan_chat && ui.button("MCP-инструменты").clicked() {
+                                            self.open_settings(super::settings_ui::Page::Mcp);
+                                            ui.close_menu();
+                                        }
                                     },
                                 );
                                 if plan_chat {
@@ -1265,6 +1269,11 @@ impl App {
                                             }
                                         },
                                     );
+                                }
+                                if let Some(label) = self.mcp.pending(self.selected) {
+                                    if ui.button("MCP ×").on_hover_text(format!("Разрешён один вызов: {label}. Нажмите для отзыва.")).clicked() {
+                                        self.mcp.revoke();
+                                    }
                                 }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if let Some((_, run)) = &self.active {

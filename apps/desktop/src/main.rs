@@ -22,6 +22,20 @@ mod stream_ui;
 mod ui;
 
 fn main() -> eframe::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--mcp-bridge")) {
+        let code = match args.next() {
+            Some(path) if args.next().is_none() => {
+                if rust_cos_core::mcp::serve_agent_bridge(&PathBuf::from(path)).is_ok() {
+                    0
+                } else {
+                    1
+                }
+            }
+            _ => 1,
+        };
+        std::process::exit(code);
+    }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(false)
@@ -68,6 +82,7 @@ struct App {
     settings_page: settings_ui::Page,
     settings_notice: Option<Result<String, String>>,
     mcp: mcp_ui::McpUi,
+    mcp_approval: Option<provider::Approval>,
     allow_write: bool,
     error: Option<String>,
     confirm_delete: bool,
@@ -201,6 +216,7 @@ impl App {
             settings_page: settings_ui::Page::General,
             settings_notice: None,
             mcp,
+            mcp_approval: None,
             allow_write: false,
             error: None,
             confirm_delete: false,
@@ -244,6 +260,7 @@ impl App {
     }
     fn select(&mut self, id: i64) {
         if self.selected != Some(id) {
+            self.mcp.revoke();
             self.attachment_preview = None;
             if let Some(previous) = self.selected {
                 self.drafts
@@ -514,6 +531,7 @@ impl App {
     }
     fn send(&mut self) {
         if self.active.is_some()
+            || self.mcp.busy()
             || (self.prompt.trim().is_empty() && self.pending_attachments.is_empty())
         {
             return;
@@ -566,16 +584,21 @@ impl App {
             self.prompt.clear();
             self.error = None;
             self.streaming.clear();
+            let mcp = self.mcp.take_grant(id).map(|grant| provider::AgentMcp {
+                grant,
+                bridge: std::env::current_exe().unwrap_or_default(),
+            });
             self.reload();
             self.select(id);
             self.status = "Codex Streaming…".into();
             self.active = Some((
                 id,
-                rust_cos_core::app_server::start(
+                rust_cos_core::app_server::start_with_mcp(
                     self.stream.root.clone(),
                     account,
                     prompt,
                     chat.thread,
+                    mcp,
                 ),
             ));
             return;
@@ -679,11 +702,18 @@ impl App {
                     self.status = a;
                     Ok(())
                 }
+                Event::Tool(a) => self.store.add_message(id, "note", &a),
+                Event::Approval(approval) => {
+                    self.status = "Ожидается подтверждение MCP".into();
+                    self.mcp_approval = Some(approval);
+                    Ok(())
+                }
                 Event::Error(e) => {
                     self.error = Some(e.clone());
                     self.store.add_message(id, "note", &e)
                 }
                 Event::Finished(ok) => {
+                    self.mcp_approval = None;
                     self.active = None;
                     self.streaming.clear();
                     if ok {
@@ -760,6 +790,7 @@ impl eframe::App for App {
             self.new_stream_chat(&account);
         }
         let modal_open = self.settings
+            || self.mcp_approval.is_some()
             || self.model_picker
             || self.plan.open
             || self.stream.open
@@ -1096,6 +1127,29 @@ impl eframe::App for App {
         if let Some(mut preview) = self.attachment_preview.take() {
             if !preview.show(ctx) {
                 self.attachment_preview = Some(preview);
+            }
+        }
+        if let Some(approval) = self.mcp_approval.take().filter(|a| a.pending()) {
+            let mut decision = None;
+            let dismissed = ui::dialog(ctx, "Разрешение MCP", 460.0, |ui| {
+                ui.label(ui::section_title(&format!("Инструмент: {}", approval.tool)));
+                ui.label("Codex запросил подтверждение действия. Проверьте запрос перед запуском. Сервер работает с правами вашего пользователя.");
+                ui.separator();
+                ui.add(egui::Label::new(&approval.message).wrap().selectable(true));
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Отклонить").clicked() {
+                        decision = Some(false);
+                    }
+                    if ui.button("Разрешить один раз").clicked() {
+                        decision = Some(true);
+                    }
+                });
+            });
+            if let Some(allow) = decision.or(dismissed.then_some(false)) {
+                approval.respond(allow);
+            } else if approval.pending() {
+                self.mcp_approval = Some(approval);
             }
         }
         self.persist_preferences();

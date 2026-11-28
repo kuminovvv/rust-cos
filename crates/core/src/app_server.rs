@@ -1,6 +1,6 @@
 //! Opt-in Codex App Server transport. Never reuse the default CLI config or
 //! credentials; Codex manages sign-in in a dedicated profile.
-use crate::provider::{Event, Run};
+use crate::provider::{AgentMcp, Approval, Event, Run};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -30,6 +30,9 @@ impl Drop for Server {
 }
 impl Server {
     fn open(root: &Path) -> Result<Self, String> {
+        Self::open_with_mcp(root, None)
+    }
+    fn open_with_mcp(root: &Path, mcp_override: Option<&str>) -> Result<Self, String> {
         let home = root.join("profile");
         let work = root.join("workspace");
         std::fs::create_dir_all(&home)
@@ -44,7 +47,11 @@ impl Server {
             .map_err(|_| "Не удалось открыть профиль Codex Streaming")?;
         lock.try_lock()
             .map_err(|_| "Профиль Codex Streaming уже используется")?;
-        let mut cmd = Command::new(if cfg!(windows) { "codex.cmd" } else { "codex" });
+        let mut cmd = if mcp_override.is_some() {
+            Command::new(crate::provider::native_codex()?)
+        } else {
+            Command::new(if cfg!(windows) { "codex.cmd" } else { "codex" })
+        };
         cmd.args(["app-server", "--listen", "stdio://"])
             .env("CODEX_HOME", &home)
             .env_remove("OPENAI_API_KEY")
@@ -55,6 +62,9 @@ impl Server {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if let Some(config) = mcp_override {
+            cmd.arg("-c").arg(config);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -256,6 +266,12 @@ impl TurnEvents {
                     self.active = None;
                 }
             }
+            "item/completed"
+                if p["item"]["type"] == "mcpToolCall"
+                    && p["item"]["server"] == "rust_cos_grant" =>
+            {
+                let _ = tx.send(Event::Tool(crate::provider::tool_note(&p["item"])));
+            }
             "item/started" => {
                 let label = match p["item"]["type"].as_str().unwrap_or("") {
                     "commandExecution" => "Команда терминала",
@@ -271,13 +287,70 @@ impl TurnEvents {
     }
 }
 
+fn scoped_approval(value: &Value, thread: &str, turn: &str, tool: &str) -> Option<Approval> {
+    let p = &value["params"];
+    let schema = &p["requestedSchema"];
+    let message = p["message"].as_str()?;
+    // Only a typed, one-shot approval form from the registered broker.
+    // Arbitrary forms, URLs, device verification and other server requests are denied.
+    (value["method"] == "mcpServer/elicitation/request"
+        && value
+            .get("id")
+            .is_some_and(|id| id.is_string() || id.is_i64() || id.is_u64())
+        && p["threadId"] == thread
+        && p["turnId"] == turn
+        && p["serverName"] == "rust_cos_grant"
+        && p["mode"] == "form"
+        && p["_meta"]["codex_approval_kind"] == "mcp_tool_call"
+        && schema["type"] == "object"
+        && schema["properties"]
+            .as_object()
+            .is_some_and(|v| v.is_empty())
+        && schema
+            .get("required")
+            .is_none_or(|v| v.is_null() || v.as_array().is_some_and(|a| a.is_empty()))
+        && !message.trim().is_empty()
+        && message.len() <= 16384)
+        .then(|| Approval::new(tool.to_owned(), message.to_owned()))
+}
+
+struct PendingApproval {
+    id: Value,
+    approval: Approval,
+    deadline: Instant,
+}
+impl Drop for PendingApproval {
+    fn drop(&mut self) {
+        self.approval.expire();
+    }
+}
+
 pub fn start(root: PathBuf, account: String, prompt: String, resume: Option<String>) -> Run {
+    start_with_mcp(root, account, prompt, resume, None)
+}
+pub fn start_with_mcp(
+    root: PathBuf,
+    account: String,
+    prompt: String,
+    resume: Option<String>,
+    mcp: Option<AgentMcp>,
+) -> Run {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
     thread::spawn(move || {
         let result = (|| {
-            let mut server = Server::open(&root)?;
+            let dir = mcp
+                .as_ref()
+                .map(|_| tempfile::tempdir())
+                .transpose()
+                .map_err(|e| e.to_string())?;
+            let config = mcp
+                .as_ref()
+                .zip(dir.as_ref())
+                .map(|(mcp, dir)| mcp.prepare(dir.path()))
+                .transpose()?;
+            let mut server = Server::open_with_mcp(&root, config.as_deref())?;
             server.initialize(&flag)?;
             if server.account(2, &flag)?.as_deref() != Some(account.as_str()) {
                 return Err("Подключите исходный аккаунт Codex Streaming".into());
@@ -286,7 +359,7 @@ pub fn start(root: PathBuf, account: String, prompt: String, resume: Option<Stri
                 .join("workspace")
                 .canonicalize()
                 .map_err(|e| e.to_string())?;
-            let mut params = json!({"cwd":cwd,"sandbox":"read-only","approvalPolicy":"on-request","modelProvider":"openai"});
+            let mut params = json!({"cwd":cwd,"sandbox":"read-only","approvalPolicy":"on-request","approvalsReviewer":"user","modelProvider":"openai"});
             let method = if let Some(id) = &resume {
                 if uuid::Uuid::parse_str(id).is_err() {
                     return Err("Некорректный идентификатор диалога".into());
@@ -303,6 +376,7 @@ pub fn start(root: PathBuf, account: String, prompt: String, resume: Option<Stri
                     .get("networkAccess")
                     .is_some_and(|v| v != false)
                 || response["approvalPolicy"] != "on-request"
+                || (mcp.is_some() && response["approvalsReviewer"] != "user")
                 || response["modelProvider"] != "openai"
                 || response["cwd"]
                     .as_str()
@@ -321,10 +395,12 @@ pub fn start(root: PathBuf, account: String, prompt: String, resume: Option<Stri
             }
             let _ = tx.send(Event::Thread(id.clone()));
             // The server may emit notifications before the turn/start response.
-            server.send(json!({"id":4,"method":"turn/start","params":{"threadId":id,"input":[{"type":"text","text":prompt}],"cwd":cwd,"approvalPolicy":"on-request","sandboxPolicy":{"type":"readOnly","networkAccess":false}}}))?;
+            server.send(json!({"id":4,"method":"turn/start","params":{"threadId":id,"input":[{"type":"text","text":prompt}],"cwd":cwd,"approvalPolicy":"on-request","approvalsReviewer":"user","sandboxPolicy":{"type":"readOnly","networkAccess":false}}}))?;
             let deadline = Instant::now() + Duration::from_secs(300);
             let mut turn = None;
             let mut events = TurnEvents::default();
+            let mut pending: Option<PendingApproval> = None;
+            let mut prompted = false;
             loop {
                 if flag.load(Ordering::Relaxed) {
                     if let Some(turn) = &turn {
@@ -332,16 +408,68 @@ pub fn start(root: PathBuf, account: String, prompt: String, resume: Option<Stri
                     }
                     return Ok(false);
                 }
-                let value = match server.next(deadline, &flag) {
+                if Instant::now() >= deadline {
+                    return Err("Истекло время ожидания Codex".into());
+                }
+                // Process server notifications first so a resolved request cannot be
+                // accepted from a stale dialog. Never send session/persistent approval.
+                let value = match server.rx.recv_timeout(Duration::from_millis(80)) {
                     Ok(value) => value,
-                    Err(_) if flag.load(Ordering::Relaxed) => {
-                        if let Some(turn) = &turn {
-                            let _ = server.send(json!({"id":5,"method":"turn/interrupt","params":{"threadId":id,"turnId":turn}}));
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(request) = &pending {
+                            if request.approval.decision().is_some()
+                                || Instant::now() >= request.deadline
+                            {
+                                let allow = request.approval.decision() == Some(true)
+                                    && Instant::now() < request.deadline
+                                    && dir.as_ref().is_some_and(|dir| {
+                                        OpenOptions::new()
+                                            .write(true)
+                                            .create_new(true)
+                                            .open(dir.path().join("grant.approved"))
+                                            .is_ok()
+                                    });
+                                server.send(json!({"id":request.id,"result":{"action":if allow {"accept"} else {"decline"},"content":if allow {json!({})} else {Value::Null}}}))?;
+                                pending = None;
+                            }
                         }
-                        return Ok(false);
+                        continue;
                     }
-                    Err(error) => return Err(error),
+                    Err(_) => return Err("Codex App Server завершился".into()),
                 };
+                if value.get("method").is_some() && value.get("id").is_some() {
+                    let approval = if !prompted {
+                        turn.as_deref().zip(mcp.as_ref()).and_then(|(turn, mcp)| {
+                            scoped_approval(&value, &id, turn, &mcp.grant.tool.name)
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(approval) = approval {
+                        prompted = true;
+                        let _ = tx.send(Event::Approval(approval.clone()));
+                        pending = Some(PendingApproval {
+                            id: value["id"].clone(),
+                            approval,
+                            deadline: Instant::now() + Duration::from_secs(90),
+                        });
+                    } else if value["method"] == "mcpServer/elicitation/request" {
+                        server.send(
+                            json!({"id":value["id"],"result":{"action":"decline","content":null}}),
+                        )?;
+                    } else {
+                        server.send(json!({"id":value["id"],"error":{"code":-32601,"message":"This client does not authorize server requests"}}))?;
+                    }
+                    continue;
+                }
+                if value["method"] == "serverRequest/resolved"
+                    && value["params"]["threadId"] == id
+                    && pending
+                        .as_ref()
+                        .is_some_and(|p| p.id == value["params"]["requestId"])
+                {
+                    pending = None;
+                }
                 if value["id"] == 4 {
                     let returned = value["result"]["turn"]["id"]
                         .as_str()
@@ -381,6 +509,89 @@ pub fn start(root: PathBuf, account: String, prompt: String, resume: Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scoped_approval_is_explicit_and_fails_closed() {
+        let value = json!({"id":8,"method":"mcpServer/elicitation/request","params":{"threadId":"t","turnId":"v","serverName":"rust_cos_grant","mode":"form","message":"Call marker with {}?","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"]},"requestedSchema":{"type":"object","properties":{}}}});
+        assert!(scoped_approval(&value, "other", "v", "marker").is_none());
+        assert!(scoped_approval(&value, "t", "other", "marker").is_none());
+        for (field, bad) in [
+            ("serverName", json!("other")),
+            ("mode", json!("url")),
+            ("_meta", json!({})),
+            (
+                "requestedSchema",
+                json!({"type":"object","properties":{"x":{"type":"string"}}}),
+            ),
+        ] {
+            let mut wrong = value.clone();
+            wrong["params"][field] = bad;
+            assert!(scoped_approval(&wrong, "t", "v", "marker").is_none());
+        }
+        let approval = scoped_approval(&value, "t", "v", "marker").unwrap();
+        assert!(approval.pending());
+        assert_eq!(approval.decision(), None);
+        approval.respond(false);
+        approval.respond(true);
+        assert_eq!(approval.decision(), Some(false));
+        let approval = scoped_approval(&value, "t", "v", "marker").unwrap();
+        approval.expire();
+        approval.respond(true);
+        assert_eq!(approval.decision(), Some(false));
+        let approval = scoped_approval(&value, "t", "v", "marker").unwrap();
+        approval.respond(true);
+        assert_eq!(approval.decision(), Some(true));
+    }
+    #[test]
+    #[ignore = "Requires Codex and built fixture/bridge, no inference"]
+    fn isolated_mcp_inventory() {
+        let root = tempfile::tempdir().unwrap();
+        let grant_dir = tempfile::tempdir().unwrap();
+        let server_config = crate::mcp::ServerConfig {
+            name: "fixture".into(),
+            executable: std::env::var("RUST_COS_MCP_FIXTURE").unwrap(),
+            args: vec![],
+        };
+        let job = crate::mcp::start(server_config.clone(), crate::mcp::Operation::List);
+        let crate::mcp::Output::Catalog(tools) = job
+            .rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("No catalog");
+        };
+        let tool = tools.into_iter().find(|t| t.name == "marker").unwrap();
+        let mcp = AgentMcp {
+            grant: crate::mcp::AgentGrant {
+                server: server_config,
+                tool,
+            },
+            bridge: PathBuf::from(std::env::var_os("RUST_COS_MCP_BRIDGE").unwrap()),
+        };
+        let config = mcp.prepare(grant_dir.path()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut server = Server::open_with_mcp(root.path(), Some(&config)).unwrap();
+        server.initialize(&cancel).unwrap();
+        assert_eq!(server.account(2, &cancel).unwrap(), None);
+        let result = server
+            .request(
+                3,
+                "mcpServerStatus/list",
+                json!({"detail":"toolsAndAuthOnly"}),
+                &cancel,
+            )
+            .unwrap();
+        let broker = result["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "rust_cos_grant")
+            .expect("Broker in app-server inventory");
+        let tools = broker["tools"].as_object().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert!(tools.contains_key("marker"));
+        assert!(!grant_dir.path().join("grant.used").exists());
+    }
     #[test]
     fn real_delta_contract_and_deduplication() {
         let (tx, rx) = mpsc::channel();

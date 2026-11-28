@@ -56,13 +56,153 @@ impl ServerConfig {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Tool {
     pub name: String,
     #[serde(default)]
     pub description: String,
     pub input_schema: Value,
+}
+
+/// A snapshot of one explicitly selected tool. Never persisted as a grant.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentGrant {
+    pub server: ServerConfig,
+    pub tool: Tool,
+}
+
+impl AgentGrant {
+    pub fn validate(&self) -> Result<(), String> {
+        self.server.validate()?;
+        if self.tool.name.is_empty()
+            || self.tool.name.len() > 128
+            || !self
+                .tool
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            || !self.tool.input_schema.is_object()
+            || serde_json::to_vec(self)
+                .map_err(|_| "Некорректное разрешение")?
+                .len()
+                > LIMIT
+        {
+            return Err("Инструмент не подходит для разрешения агента".into());
+        }
+        Ok(())
+    }
+}
+
+/// The broker exposes only the selected tool and accepts at most one call
+/// across restarts of this broker for the current turn. The server itself
+/// remains a trusted local executable, not a sandboxed process.
+pub fn serve_agent_bridge(path: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(path).map_err(|_| "Разрешение недоступно")?;
+    let mut data = Vec::new();
+    file.take((LIMIT + 1) as u64)
+        .read_to_end(&mut data)
+        .map_err(|_| "Разрешение недоступно")?;
+    if data.len() > LIMIT {
+        return Err("Разрешение слишком большое".into());
+    }
+    let grant: AgentGrant = serde_json::from_slice(&data).map_err(|_| "Некорректное разрешение")?;
+    grant.validate()?;
+    let marker = path.with_extension("used");
+    let approved = path.with_extension("approved");
+    let mut input = std::io::BufReader::new(std::io::stdin().lock());
+    let mut output = std::io::stdout().lock();
+    let mut initialized = false;
+    let mut negotiated = false;
+    loop {
+        let mut line = Vec::new();
+        let n = (&mut input)
+            .take((LIMIT + 1) as u64)
+            .read_until(b'\n', &mut line)
+            .map_err(|_| "Канал агента закрыт")?;
+        if n == 0 {
+            return Ok(());
+        }
+        if n > LIMIT || !line.ends_with(b"\n") {
+            return Err("Некорректный запрос агента".into());
+        }
+        let request: Value = serde_json::from_slice(&line).map_err(|_| "Некорректный JSON-RPC")?;
+        if request["jsonrpc"] != "2.0" {
+            return Err("Некорректный JSON-RPC".into());
+        }
+        let method = request["method"].as_str().unwrap_or("");
+        let Some(id) = request.get("id") else {
+            if method == "notifications/initialized" && negotiated {
+                initialized = true;
+            }
+            continue;
+        };
+        let params = &request["params"];
+        let result: Result<Value, String> = match method {
+            "initialize" if !negotiated => {
+                negotiated = true;
+                let version = params["protocolVersion"]
+                    .as_str()
+                    .filter(|v| {
+                        matches!(
+                            *v,
+                            "2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05"
+                        )
+                    })
+                    .unwrap_or("2025-11-25");
+                Ok(
+                    json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"rust-cos-grant","version":env!("CARGO_PKG_VERSION")}}),
+                )
+            }
+            "ping" => Ok(json!({})),
+            "tools/list" if initialized => Ok(json!({"tools":[grant.tool]})),
+            "tools/call" if initialized => (|| {
+                if params["name"] != grant.tool.name {
+                    return Err("Tool not granted".into());
+                }
+                let arguments = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                if !arguments.is_object() {
+                    return Err("Arguments must be an object".into());
+                }
+                if !approved.is_file() {
+                    return Err("Explicit human approval is required".into());
+                }
+                // Atomic one-shot reservation across broker subprocess restarts.
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&marker)
+                    .map_err(|_| "Grant already used or unavailable".to_string())?;
+                let mut session = Session::open(&grant.server, Arc::new(AtomicBool::new(false)))?;
+                session.initialize()?;
+                let tools = session.list()?;
+                if !tools.iter().any(|t| t == &grant.tool) {
+                    return Err("Tool definition changed; approve again".into());
+                }
+                session.request(
+                    "tools/call",
+                    json!({"name":grant.tool.name,"arguments":arguments}),
+                )
+            })(),
+            _ => Err("Capability not granted".into()),
+        };
+        let response = match result {
+            Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+            Err(message) => {
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":message}})
+            }
+        };
+        if response.to_string().len() > LIMIT {
+            return Err("Ответ инструмента слишком большой".into());
+        }
+        writeln!(output, "{response}")
+            .and_then(|_| output.flush())
+            .map_err(|_| "Канал агента закрыт")?;
+    }
 }
 #[derive(Debug)]
 pub enum Output {

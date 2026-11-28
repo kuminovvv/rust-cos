@@ -86,7 +86,7 @@ impl StreamUi {
             ui.label(super::ui::section_title("Потоковые ответы Codex"));
             ui.label("Отдельный профиль Codex App Server. Для нового профиля требуется вход через ChatGPT; используется лимит Codex, а не отдельный API-ключ.");
             ui.add_space(8.0);
-            ui.label("Текстовые чаты, автоматическая модель, режим только чтения. Рабочие проекты и MCP пока не подключены.");
+            ui.label("Текстовые чаты, автоматическая модель, режим только чтения. Рабочие проекты пока не подключены. MCP — экспериментальный один вызов с отдельным подтверждением.");
             ui.add_space(8.0);
             if let Some(error) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, error);

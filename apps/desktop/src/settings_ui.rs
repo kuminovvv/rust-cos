@@ -14,7 +14,7 @@ impl Page {
     const ALL: [(Self, &'static str, &'static str); 5] = [
         (Self::General, "Общие", "settings-01"),
         (Self::Connections, "Подключения", "computer"),
-        (Self::Mcp, "MCP и инструменты", "file-02"),
+        (Self::Mcp, "MCP", "file-02"),
         (Self::Workspace, "Рабочая папка", "folder-01"),
         (Self::Data, "Данные и история", "database-01"),
     ];
@@ -136,7 +136,10 @@ impl App {
                                         ctx.open_url(egui::OpenUrl::new_tab("https://chatgpt.com/"));
                                     }
                                 }
-                                Page::Mcp => self.mcp.show(ui, &self.store, self.active.is_some()),
+                                Page::Mcp => {
+                                    let chat = self.current.as_ref().filter(|c| !c.archive && c.stream_account.is_some()).map(|c| c.id);
+                                    if self.mcp.show(ui, &self.store, self.active.is_some(), chat) { leave = true; }
+                                },
                                 Page::Workspace => {
                                     group(ui, |ui| {
                                         ui.label(ui::section_title("Папка для новых чатов"));

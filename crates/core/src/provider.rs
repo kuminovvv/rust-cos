@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{self, Receiver, Sender},
         Arc,
     },
@@ -21,8 +21,72 @@ pub enum Event {
     Delta(String),
     Answer(String),
     Activity(String),
+    Tool(String),
+    Approval(Approval),
     Error(String),
     Finished(bool),
+}
+
+#[derive(Debug, Clone)]
+pub struct Approval {
+    pub tool: String,
+    pub message: String,
+    decision: Arc<AtomicU8>,
+}
+impl PartialEq for Approval {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.decision, &other.decision)
+    }
+}
+impl Eq for Approval {}
+impl Approval {
+    pub(crate) fn new(tool: String, message: String) -> Self {
+        Self {
+            tool,
+            message,
+            decision: Arc::new(AtomicU8::new(0)),
+        }
+    }
+    pub fn pending(&self) -> bool {
+        self.decision.load(Ordering::Acquire) == 0
+    }
+    pub fn respond(&self, allow: bool) {
+        let _ = self.decision.compare_exchange(
+            0,
+            if allow { 1 } else { 2 },
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+    pub(crate) fn decision(&self) -> Option<bool> {
+        match self.decision.load(Ordering::Acquire) {
+            0 => None,
+            1 => Some(true),
+            _ => Some(false),
+        }
+    }
+    pub(crate) fn expire(&self) {
+        self.decision.store(3, Ordering::Release);
+    }
+}
+
+pub(crate) fn tool_note(item: &Value) -> String {
+    let name = item["tool"].as_str().unwrap_or("MCP");
+    let status = item["status"].as_str().unwrap_or("unknown");
+    let preview = item
+        .get("result")
+        .filter(|v| !v.is_null())
+        .or_else(|| item.get("error").filter(|v| !v.is_null()))
+        .map(|v| {
+            let serialized = v.to_string();
+            let mut text: String = serialized.chars().take(1800).collect();
+            if serialized.chars().count() > 1800 {
+                text.push('…');
+            }
+            text
+        })
+        .unwrap_or_default();
+    format!("MCP · {name} · {status}\n{preview}")
 }
 
 pub fn decode(line: &str) -> Option<Event> {
@@ -31,6 +95,11 @@ pub fn decode(line: &str) -> Option<Event> {
         "thread.started" => Some(Event::Thread(v["thread_id"].as_str()?.to_owned())),
         "item.completed" if v["item"]["type"] == "agent_message" => {
             Some(Event::Answer(v["item"]["text"].as_str()?.to_owned()))
+        }
+        "item.completed"
+            if v["item"]["type"] == "mcp_tool_call" && v["item"]["server"] == "rust_cos_grant" =>
+        {
+            Some(Event::Tool(tool_note(&v["item"])))
         }
         "item.started" | "item.completed" => {
             let kind = match v["item"]["type"].as_str().unwrap_or("") {
@@ -99,6 +168,30 @@ pub fn start_with_attachments(
         attachments,
         Options::default(),
     )
+}
+
+pub struct AgentMcp {
+    pub grant: crate::mcp::AgentGrant,
+    pub bridge: PathBuf,
+}
+impl AgentMcp {
+    pub(crate) fn prepare(&self, dir: &std::path::Path) -> Result<String, String> {
+        self.grant.validate()?;
+        if !self.bridge.is_absolute() || !self.bridge.is_file() {
+            return Err("MCP bridge executable missing".into());
+        }
+        let path = dir.join("grant.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&self.grant).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let quote = |s: &str| serde_json::to_string(s).expect("JSON string");
+        let bridge = self.bridge.to_str().ok_or("Invalid bridge path")?;
+        let path = path.to_str().ok_or("Invalid grant path")?;
+        let tool = quote(&self.grant.tool.name);
+        Ok(format!("mcp_servers={{rust_cos_grant={{command={},args=[\"--mcp-bridge\",{}],enabled_tools=[{}],required=true,startup_timeout_sec=15,tool_timeout_sec=40}}}}", quote(bridge), quote(path), tool))
+    }
 }
 
 pub fn start_configured(
@@ -266,6 +359,24 @@ fn run(
     }
     Ok(ok)
 }
+pub(crate) fn native_codex() -> Result<PathBuf, String> {
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&paths) {
+        let direct = dir.join(if cfg!(windows) { "codex.exe" } else { "codex" });
+        if direct.is_file() {
+            return Ok(direct);
+        }
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        {
+            let bundled = dir.join("node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe");
+            if bundled.is_file() {
+                return Ok(bundled);
+            }
+        }
+    }
+    Err("Для MCP требуется установленный нативный Codex CLI".into())
+}
+
 pub(crate) fn terminate_child(child: &mut std::process::Child) {
     if child.try_wait().ok().flatten().is_some() {
         return;
@@ -286,6 +397,82 @@ pub(crate) fn terminate_child(child: &mut std::process::Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn fixture_grant() -> AgentMcp {
+        let executable = std::env::var("RUST_COS_MCP_FIXTURE").unwrap();
+        let bridge = PathBuf::from(std::env::var_os("RUST_COS_MCP_BRIDGE").unwrap());
+        let server = crate::mcp::ServerConfig {
+            name: "fixture".into(),
+            executable,
+            args: vec![],
+        };
+        let job = crate::mcp::start(server.clone(), crate::mcp::Operation::List);
+        let crate::mcp::Output::Catalog(tools) = job
+            .rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("No catalog");
+        };
+        let tool = tools.into_iter().find(|t| t.name == "marker").unwrap();
+        AgentMcp {
+            grant: crate::mcp::AgentGrant { server, tool },
+            bridge,
+        }
+    }
+
+    #[test]
+    #[ignore = "Requires built fixture and desktop release executables"]
+    fn live_mcp_broker_scope() {
+        let mcp = fixture_grant();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grant.json");
+        std::fs::write(&path, serde_json::to_vec(&mcp.grant).unwrap()).unwrap();
+        fn exchange(exe: &PathBuf, path: &std::path::Path, input: &str) -> Vec<Value> {
+            let mut child = Command::new(exe)
+                .arg("--mcp-bridge")
+                .arg(path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .map(|s| serde_json::from_str(s).unwrap())
+                .collect()
+        }
+        let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
+        let list = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n";
+        let wrong = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\",\"arguments\":{}}}\n";
+        let call = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"marker\",\"arguments\":{}}}\n";
+        let denied = exchange(&mcp.bridge, &path, &format!("{init}{call}"));
+        assert!(denied[1]["error"].is_object());
+        assert!(!path.with_extension("used").exists());
+        std::fs::File::create(path.with_extension("approved")).unwrap();
+        let result = exchange(
+            &mcp.bridge,
+            &path,
+            &format!("{init}{list}{wrong}{call}{call}"),
+        );
+        assert_eq!(result[1]["result"]["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(result[1]["result"]["tools"][0]["name"], "marker");
+        assert!(result[2]["error"].is_object());
+        assert_eq!(result[3]["result"]["content"][0]["text"], "RUST_COS_MCP_OK");
+        assert!(result[4]["error"].is_object());
+        let result = exchange(&mcp.bridge, &path, &format!("{init}{call}"));
+        assert!(result[1]["error"].is_object());
+    }
+
     #[test]
     fn parse_events() {
         assert_eq!(

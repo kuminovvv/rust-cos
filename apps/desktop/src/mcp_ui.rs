@@ -1,7 +1,7 @@
 use super::ui;
 use eframe::egui::{self, RichText, TextEdit, Ui};
 use rust_cos_core::{
-    mcp::{self, Job, Operation, Output, ServerConfig, Tool},
+    mcp::{self, AgentGrant, Job, Operation, Output, ServerConfig, Tool},
     Store,
 };
 use std::sync::{atomic::Ordering, mpsc::TryRecvError};
@@ -20,6 +20,7 @@ pub struct McpUi {
     result: Option<String>,
     error: Option<String>,
     trusted: bool,
+    grant: Option<(i64, AgentGrant)>,
 }
 
 impl McpUi {
@@ -46,10 +47,26 @@ impl McpUi {
             result: None,
             error,
             trusted: false,
+            grant: None,
         }
     }
     pub fn busy(&self) -> bool {
         self.job.is_some()
+    }
+    pub fn revoke(&mut self) {
+        self.grant = None;
+    }
+    pub fn pending(&self, chat: Option<i64>) -> Option<String> {
+        self.grant
+            .as_ref()
+            .filter(|(id, _)| Some(*id) == chat)
+            .map(|(_, g)| format!("{} / {}", g.server.name, g.tool.name))
+    }
+    pub fn take_grant(&mut self, chat: i64) -> Option<AgentGrant> {
+        self.grant
+            .take()
+            .filter(|(id, _)| *id == chat)
+            .map(|(_, g)| g)
     }
     pub fn cancel(&self) {
         if let Some(job) = &self.job {
@@ -120,10 +137,25 @@ impl McpUi {
         self.reset();
         Ok(())
     }
-    pub fn show(&mut self, ui: &mut Ui, store: &Store, agent_active: bool) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        store: &Store,
+        agent_active: bool,
+        chat: Option<i64>,
+    ) -> bool {
+        let mut leave = false;
         let busy = self.busy();
         ui.label(RichText::new("Локальные MCP-серверы").strong());
-        ui.label(RichText::new("Серверы запускаются только по вашему действию. Пока доступны ручная проверка и вызов инструментов; агент не получает к ним доступ.").color(super::ui::settings_muted(ui)).size(13.0));
+        ui.label(RichText::new("Проверяйте инструменты вручную. Один вызов агента доступен экспериментально в чате Codex Streaming · Beta с дополнительным подтверждением от Codex. Обычный Codex CLI не поддерживает интерактивное подтверждение.").color(super::ui::settings_muted(ui)).size(13.0));
+        if let Some(label) = self.pending(chat) {
+            ui.horizontal(|ui| {
+                ui.label(format!("Разрешено: {label}"));
+                if ui.button("Отозвать").clicked() {
+                    self.revoke();
+                }
+            });
+        }
         ui.add_space(6.0);
         ui.add_enabled_ui(!busy && !agent_active, |ui| {
             if self.servers.is_empty() {
@@ -193,13 +225,18 @@ impl McpUi {
             ui.label(
                 "Внешний процесс работает с правами вашего пользователя, вне песочницы Codex.",
             );
-            ui.add_enabled(
-                !busy && !agent_active,
-                egui::Checkbox::new(
-                    &mut self.trusted,
-                    "Я доверяю этому исполняемому файлу и аргументам",
-                ),
-            );
+            let trust_changed = ui
+                .add_enabled(
+                    !busy && !agent_active,
+                    egui::Checkbox::new(
+                        &mut self.trusted,
+                        "Я доверяю этому исполняемому файлу и аргументам",
+                    ),
+                )
+                .changed();
+            if trust_changed && !self.trusted {
+                self.revoke();
+            }
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(
@@ -222,6 +259,7 @@ impl McpUi {
                     updated.remove(i);
                     match Self::persist(store, &updated) {
                         Ok(()) => {
+                            self.revoke();
                             self.servers = updated;
                             self.selected = None;
                             self.reset();
@@ -259,6 +297,26 @@ impl McpUi {
                             .size(12.0),
                         );
                     });
+                    ui.label(RichText::new("Для следующего сообщения потокового чата: один вызов с дополнительным подтверждением. Результат попадёт в локальную историю.").size(12.0).color(super::ui::settings_muted(ui)));
+                    if ui
+                        .add_enabled(
+                            !busy && !agent_active && self.trusted && chat.is_some(),
+                            egui::Button::new("Разрешить один вызов агенту"),
+                        )
+                        .clicked()
+                    {
+                        let grant = AgentGrant {
+                            server: server.clone(),
+                            tool: tool.clone(),
+                        };
+                        match grant.validate() {
+                            Ok(()) => {
+                                self.grant = chat.map(|id| (id, grant));
+                                leave = true;
+                            }
+                            Err(e) => self.error = Some(e),
+                        }
+                    }
                     ui.label("Аргументы вызова (JSON)");
                     ui.add_enabled(
                         !busy && !agent_active,
@@ -311,5 +369,6 @@ impl McpUi {
                 ui.ctx().copy_text(result.clone());
             }
         }
+        leave
     }
 }
