@@ -34,4 +34,6 @@ Accepted: 0% (0/15). In development: 00 Audit; preliminary native prototype and 
 
 - Codex Streaming Beta: separate App Server profile, account-bound SQLite schema v5 chats, actual delta event handling, cancellation request, policy and cwd verification, and account preflight preserving the draft. 19 offline tests passed; isolated unauthenticated handshake repeated successfully. Release installed and hash verified; existing history and CLI visible, new modal reports no authorization, Escape closes it. Live streaming acceptance pending explicit user login.
 
+- Settings redesigned as four focused pages with stable sidebar navigation, separate provider actions, appearance controls, workspace permissions and import feedback. Installed and visually checked; no change to provider authorization or history schema.
+
 Next: user authorization and live smoke tests for both new providers; browser-chat parity remains unresolved. MCP, additional attachment formats, sync, rich Markdown, cancellation and architecture acceptance remain open. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.

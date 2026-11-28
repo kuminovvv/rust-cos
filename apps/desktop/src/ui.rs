@@ -314,6 +314,19 @@ fn composer_action(ui: &mut Ui, name: &str, tip: &str, enabled: bool) -> egui::R
 fn row(ui: &mut Ui, label: &str, selected: bool, indent: f32, p: Palette) -> egui::Response {
     icon_row(ui, &[], label, selected, indent, p)
 }
+pub(super) fn settings_nav(ui: &mut Ui, name: &str, label: &str, selected: bool) -> egui::Response {
+    icon_row(
+        ui,
+        &[name],
+        label,
+        selected,
+        0.0,
+        Palette::new(ui.visuals().dark_mode),
+    )
+}
+pub(super) fn settings_muted(ui: &Ui) -> Color32 {
+    Palette::new(ui.visuals().dark_mode).muted
+}
 fn icon_row(
     ui: &mut Ui,
     icons: &[&str],
@@ -510,8 +523,8 @@ impl App {
                                 self.plan.open_for(None, self.active.is_some());
                                 ui.close_menu();
                             }
-                            if ui.button("Настройки / импорт").clicked() {
-                                self.settings = true;
+                            if ui.button("Настройки").clicked() {
+                                self.open_settings(super::settings_ui::Page::General);
                                 ui.close_menu();
                             }
                             if ui.button("Выход").clicked() {
@@ -626,7 +639,7 @@ impl App {
                 });
                 ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                     if icon(ui, "settings-01", "Настройки").clicked() {
-                        self.settings = true;
+                        self.open_settings(super::settings_ui::Page::General);
                     }
                     if icon(
                         ui,
@@ -927,7 +940,7 @@ impl App {
                                     }
                                 }
                                 if ui.button("Настройки").clicked() {
-                                    self.settings = true;
+                                    self.open_settings(super::settings_ui::Page::General);
                                     ui.close_menu();
                                 }
                                 if self.selected.is_some()
@@ -1214,7 +1227,7 @@ impl App {
                                         }
                                         if ui.button("Рабочая папка и настройки").clicked()
                                         {
-                                            self.settings = true;
+                                            self.open_settings(super::settings_ui::Page::Workspace);
                                             ui.close_menu();
                                         }
                                     },
@@ -1395,7 +1408,7 @@ impl App {
                                 ui.add_space(8.0);
                                 if row(ui, "Настройки подключения", false, 0.0, p).clicked()
                                 {
-                                    self.settings = true;
+                                    self.open_settings(super::settings_ui::Page::Connections);
                                 }
                             });
                     });

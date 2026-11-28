@@ -22,3 +22,7 @@ Sources: Apple [Get to know the new design system](https://developer.apple.com/v
 - Inspector is reserved separately from the conversation width at every size; it hides when available workspace is below 920 points. Central conversation remains capped at 704 points. Header reserves space for trailing actions.
 - Shared centered modal with dimmed backdrop, compact content-driven sizing, bounded scroll, close affordance and Escape dismissal. Clear primary action, safe cancellation for destructive operations. Subscription setup hides irrelevant controls until an account exists; disclosures about plan limits remain visible.
 - Verified ordinary and maximized windows, both palettes, search and modal entry points in the installed app. Geometry tests cover widths 320–2200 points. Physical narrow-window resize and additional DPI configurations remain open; full visual acceptance is pending.
+
+## Settings navigation
+
+- Replace the single mixed settings form with a stable two-column modal. Four pages: General, Connections, Workspace, Data and history. Public SVG navigation icons, selected row tint, 16-point gutter, independently scrollable content, fixed footer, grouped controls and contrasted full-width input fields. Provider actions are explicitly named and independent of the current chat; contextual entry points open the relevant page. Import feedback is displayed in the settings page itself.

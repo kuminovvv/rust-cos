@@ -16,6 +16,7 @@ mod attachment_ui;
 mod design;
 mod icons;
 mod plan_ui;
+mod settings_ui;
 mod stream_ui;
 mod ui;
 
@@ -63,6 +64,8 @@ struct App {
     inspector: bool,
     focus_search: bool,
     settings: bool,
+    settings_page: settings_ui::Page,
+    settings_notice: Option<Result<String, String>>,
     allow_write: bool,
     error: Option<String>,
     confirm_delete: bool,
@@ -192,6 +195,8 @@ impl App {
             inspector,
             focus_search: false,
             settings: false,
+            settings_page: settings_ui::Page::General,
+            settings_notice: None,
             allow_write: false,
             error: None,
             confirm_delete: false,
@@ -261,7 +266,7 @@ impl App {
     fn new_chat(&mut self) {
         if !PathBuf::from(&self.workspace).is_dir() {
             self.error = Some("Выберите существующую рабочую папку в настройках.".into());
-            self.settings = true;
+            self.open_settings(settings_ui::Page::Workspace);
             return;
         }
         match self.store.new_chat(&self.workspace) {
@@ -405,7 +410,7 @@ impl App {
         let workspace = self
             .current
             .as_ref()
-            .filter(|c| !c.archive)
+            .filter(|c| !c.archive && !c.workspace.is_empty())
             .map(|c| c.workspace.clone())
             .unwrap_or_else(|| self.workspace.clone());
         let workspace = PathBuf::from(workspace);
@@ -764,84 +769,7 @@ impl eframe::App for App {
             self.focus_search = true;
         }
         if self.settings && self.project_picker.is_none() {
-            let mut open = true;
-            let dismissed = ui::dialog(ctx, "Настройки", 490.0, |ui| {
-                ui.label(ui::section_title("Рабочее пространство"));
-                ui.label("Папка для новых чатов. Старые чаты сохраняют исходную папку.");
-                ui.text_edit_singleline(&mut self.workspace);
-                if ui.button("Выбрать папку…").clicked() {
-                    self.choose_project(false);
-                }
-                ui.checkbox(
-                    &mut self.allow_write,
-                    "Разрешить Codex запись в рабочую папку",
-                );
-                ui.separator();
-                ui.label(ui::section_title("Подключение"));
-                ui.label(
-                    "Codex CLI — агент разработки. ChatGPT через подписку — отдельное подключение.",
-                );
-                if ui.button("ChatGPT · Подписка").clicked() {
-                    self.plan.open_for(None, self.active.is_some());
-                    open = false;
-                }
-                if ui.button(self.model_label()).clicked() {
-                    self.open_models();
-                    open = false;
-                }
-                if ui.button("Открыть ChatGPT в браузере").clicked() {
-                    ctx.open_url(egui::OpenUrl::new_tab("https://chatgpt.com/"))
-                }
-                ui.label("Локальная история: %LOCALAPPDATA%/RustCoS/history.sqlite");
-                ui.separator();
-                ui.label(ui::section_title("Импорт истории ChatGPT"));
-                ui.label("Укажите извлечённый файл conversations.json из официального экспорта. Импортируется текст текущей ветки. Вложения и альтернативные ветки пока не поддерживаются.");
-                ui.add(
-                    TextEdit::singleline(&mut self.import_account).hint_text("Название аккаунта"),
-                );
-                ui.add(
-                    TextEdit::singleline(&mut self.import_path)
-                        .hint_text("Путь к conversations.json"),
-                );
-                if ui.button("Выбрать файл…").clicked() {
-                    self.project_picker = Some(ProjectPicker::new(
-                        self.workspace.clone(),
-                        PickerPurpose::Import,
-                    ));
-                }
-                if ui
-                    .add_enabled(
-                        self.active.is_none()
-                            && !self.import_path.trim().is_empty()
-                            && !self.import_account.trim().is_empty(),
-                        ui::primary_button(ui, "Импортировать локально"),
-                    )
-                    .clicked()
-                {
-                    let result = std::fs::read_to_string(self.import_path.trim())
-                        .map_err(|e| e.to_string())
-                        .and_then(|json| self.store.import_archive(&json, &self.import_account));
-                    match result {
-                        Ok(n) => {
-                            self.status = format!("Импортировано чатов: {n}");
-                            self.error = None;
-                            self.reload()
-                        }
-                        Err(e) => self.error = Some(e),
-                    }
-                }
-                ui.add_space(12.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), design::CONTROL_SIZE),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        if ui.button("Готово").clicked() {
-                            open = false;
-                        }
-                    },
-                );
-            });
-            self.settings = open && !dismissed;
+            self.render_settings(ctx);
         }
         if self.model_picker {
             let mut open = true;
