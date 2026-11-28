@@ -26,8 +26,11 @@ mod ui;
 fn main() -> eframe::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next();
-    if mode.as_deref() == Some(std::ffi::OsStr::new(desktop_tools::ARG)) {
-        let code = if args.next().is_none() && desktop_tools::serve().is_ok() {
+    if mode.as_deref() == Some(std::ffi::OsStr::new(desktop_tools::ARG))
+        || mode.as_deref() == Some(std::ffi::OsStr::new(desktop_tools::CONTROL_ARG))
+    {
+        let control = mode.as_deref() == Some(std::ffi::OsStr::new(desktop_tools::CONTROL_ARG));
+        let code = if args.next().is_none() && desktop_tools::serve(control).is_ok() {
             0
         } else {
             1

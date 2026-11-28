@@ -1,11 +1,11 @@
-//! Built-in, local Windows MCP server. No global desktop capture, input,
-//! activation, launch, or background polling. Each screenshot targets an
-//! explicitly selected, visible, non-minimized top-level window.
+//! Built-in local Windows MCP server. Targeted standard-control actions,
+//! no global mouse or keyboard injection, launch, or background polling.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 
 pub const ARG: &str = "--desktop-mcp";
+pub const CONTROL_ARG: &str = "--desktop-control-mcp";
 pub const SERVER: &str = "rust-cos-desktop";
 const LIMIT: usize = 1024 * 1024;
 
@@ -14,6 +14,92 @@ pub fn catalog() -> Value {
         {"name":"list_windows","description":"List visible titled Windows application windows (including minimized windows). Titles may contain private information; only request when needed.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
         {"name":"capture_window","description":"Capture a selected visible, non-minimized window by its exact handle, process ID and title from list_windows. Protected windows and unavailable captures are rejected. No full-screen capture. Manual use only in this release.","inputSchema":{"type":"object","properties":{"handle":{"type":"string"},"pid":{"type":"integer"},"title":{"type":"string"}},"required":["handle","pid","title"],"additionalProperties":false}}
     ])
+}
+
+fn control_catalog() -> Value {
+    let mut tools = catalog();
+    for (name, description, extras, required) in [
+        ("activate_window", "Request normal Windows foreground activation of the selected window; OS may refuse.", json!({}), vec![]),
+        ("minimize_window", "Minimize only the selected window.", json!({}), vec![]),
+        ("click_control", "Invoke a standard button at client-relative physical pixel coordinates. Not global mouse input.", json!({"x":{"type":"integer"},"y":{"type":"integer"}}), vec!["x","y"]),
+        ("insert_text", "Insert plain text into a standard editable non-password text control at client-relative physical pixel coordinates. No shortcuts or key sequences.", json!({"x":{"type":"integer"},"y":{"type":"integer"},"text":{"type":"string"}}), vec!["x","y","text"]),
+    ] {
+        let mut properties = json!({"handle":{"type":"string"},"pid":{"type":"integer"},"title":{"type":"string"}});
+        properties.as_object_mut().unwrap().extend(extras.as_object().unwrap().clone());
+        let mut fields = vec!["handle","pid","title"];
+        fields.extend(required);
+        tools.as_array_mut().unwrap().push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":fields,"additionalProperties":false}}));
+    }
+    tools
+}
+
+fn control_call(name: &str, value: &Value) -> Result<Value, String> {
+    let args = value.as_object().ok_or("Аргументы должны быть объектом")?;
+    let expected = match name {
+        "activate_window" | "minimize_window" => 3,
+        "click_control" => 5,
+        "insert_text" => 6,
+        _ => return call(name, value),
+    };
+    if args.len() != expected {
+        return Err("Некорректные аргументы".into());
+    }
+    let handle = args
+        .get("handle")
+        .and_then(Value::as_str)
+        .and_then(|s| s.strip_prefix("0x"))
+        .and_then(|s| usize::from_str_radix(s, 16).ok())
+        .filter(|v| *v != 0)
+        .ok_or("Некорректный handle")?;
+    let pid = args
+        .get("pid")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|v| *v != 0)
+        .ok_or("Некорректный PID")?;
+    let title = args
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 4096)
+        .ok_or("Некорректный заголовок")?;
+    let action = match name {
+        "activate_window" => Action::Activate,
+        "minimize_window" => Action::Minimize,
+        _ => {
+            let coord = |key| {
+                args.get(key)
+                    .and_then(Value::as_i64)
+                    .and_then(|v| i32::try_from(v).ok())
+                    .filter(|v| (0..=32767).contains(v))
+                    .ok_or("Некорректная координата")
+            };
+            let x = coord("x")?;
+            let y = coord("y")?;
+            if name == "click_control" {
+                Action::Click(x, y)
+            } else {
+                let text = args
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.encode_utf16().count() <= 1024
+                            && !s.chars().any(char::is_control)
+                    })
+                    .ok_or("Введите от 1 до 1024 символов без управляющих знаков")?;
+                Action::Text(x, y, text)
+            }
+        }
+    };
+    platform::action(handle, pid, title, action)?;
+    Ok(text_result("Действие выполнено".into(), false))
+}
+
+enum Action<'a> {
+    Activate,
+    Minimize,
+    Click(i32, i32),
+    Text(i32, i32, &'a str),
 }
 
 fn text_result(text: String, error: bool) -> Value {
@@ -66,7 +152,7 @@ fn call(name: &str, args: &Value) -> Result<Value, String> {
     }
 }
 
-pub fn serve() -> Result<(), String> {
+pub fn serve(control: bool) -> Result<(), String> {
     platform::init();
     let mut input = std::io::BufReader::new(std::io::stdin().lock());
     let mut output = std::io::stdout().lock();
@@ -112,14 +198,19 @@ pub fn serve() -> Result<(), String> {
                 )
             }
             "ping" => Ok(json!({})),
-            "tools/list" if initialized => Ok(json!({"tools":catalog()})),
+            "tools/list" if initialized => {
+                Ok(json!({"tools":if control {control_catalog()} else {catalog()}}))
+            }
             "tools/call" if initialized => {
                 let args = req["params"]
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                Ok(call(req["params"]["name"].as_str().unwrap_or(""), &args)
-                    .unwrap_or_else(|e| text_result(e, true)))
+                let dispatch = if control { control_call } else { call };
+                Ok(
+                    dispatch(req["params"]["name"].as_str().unwrap_or(""), &args)
+                        .unwrap_or_else(|e| text_result(e, true)),
+                )
             }
             _ => Err("Capability not granted"),
         };
@@ -143,7 +234,7 @@ mod platform {
     use super::*;
     use std::{ffi::c_void, mem::size_of, ptr::null_mut};
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, RECT},
+        Foundation::{HWND, LPARAM, POINT, RECT},
         Graphics::{
             Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
             Gdi::*,
@@ -151,6 +242,7 @@ mod platform {
         Storage::Xps::PrintWindow,
         UI::{
             HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
+            Input::KeyboardAndMouse::IsWindowEnabled,
             WindowsAndMessaging::*,
         },
     };
@@ -211,6 +303,158 @@ mod platform {
             return Err("Не удалось получить список окон".into());
         }
         Ok(result)
+    }
+    fn same(hwnd: HWND, pid: u32, title: &str) -> Result<bool, String> {
+        identity(hwnd)
+            .filter(|(p, t, _)| *p == pid && t == title)
+            .map(|(_, _, minimized)| minimized)
+            .ok_or_else(|| "Окно изменилось или закрыто. Обновите список.".into())
+    }
+    fn target(root: HWND, pid: u32, x: i32, y: i32) -> Result<HWND, String> {
+        let mut point = POINT { x, y };
+        let mut rect = RECT::default();
+        unsafe {
+            if GetClientRect(root, &mut rect) == 0
+                || x < 0
+                || y < 0
+                || x >= rect.right
+                || y >= rect.bottom
+                || ClientToScreen(root, &mut point) == 0
+            {
+                return Err("Точка вне клиентской области окна".into());
+            }
+            let mut current = root;
+            for _ in 0..16 {
+                let mut local = point;
+                if ScreenToClient(current, &mut local) == 0 {
+                    return Err("Координаты недоступны".into());
+                }
+                let child = ChildWindowFromPointEx(
+                    current,
+                    local,
+                    CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT,
+                );
+                if child.is_null() || child == current {
+                    break;
+                }
+                current = child;
+            }
+            let mut owner = 0;
+            GetWindowThreadProcessId(current, &mut owner);
+            if current == root
+                || IsChild(root, current) == 0
+                || owner != pid
+                || IsWindowVisible(current) == 0
+                || IsWindowEnabled(current) == 0
+            {
+                return Err("Нет доступного стандартного элемента в выбранной точке".into());
+            }
+            Ok(current)
+        }
+    }
+    fn class(hwnd: HWND) -> String {
+        let mut buf = [0u16; 256];
+        let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        String::from_utf16_lossy(&buf[..n.max(0) as usize]).to_ascii_lowercase()
+    }
+    fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> Result<(), String> {
+        let mut result = 0;
+        if unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                msg,
+                w,
+                l,
+                SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT,
+                1500,
+                &mut result,
+            )
+        } == 0
+        {
+            return Err("Windows отклонила действие или приложение не ответило. Не повторяйте автоматически.".into());
+        }
+        Ok(())
+    }
+    pub fn action(handle: usize, pid: u32, title: &str, action: Action<'_>) -> Result<(), String> {
+        let root = handle as HWND;
+        let minimized = same(root, pid, title)?;
+        match action {
+            Action::Activate => {
+                if minimized {
+                    if unsafe { ShowWindowAsync(root, SW_RESTORE) } == 0 {
+                        return Err("Не удалось восстановить окно".into());
+                    }
+                    for _ in 0..20 {
+                        if !same(root, pid, title)? {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                }
+                if same(root, pid, title)? {
+                    return Err("Окно осталось свёрнутым".into());
+                }
+                unsafe {
+                    SetForegroundWindow(root);
+                }
+                if unsafe { GetForegroundWindow() } != root {
+                    return Err("Windows не разрешила активацию окна".into());
+                }
+            }
+            Action::Minimize => {
+                if !minimized && unsafe { ShowWindowAsync(root, SW_MINIMIZE) } == 0 {
+                    return Err("Windows отклонила сворачивание".into());
+                }
+                for _ in 0..20 {
+                    if same(root, pid, title)? {
+                        return Ok(());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                return Err("Окно не подтвердило сворачивание".into());
+            }
+            Action::Click(x, y) | Action::Text(x, y, _) => {
+                check(root, pid, title)?;
+                let child = target(root, pid, x, y)?;
+                let name = class(child);
+                // No global SendInput, focus stealing, arbitrary key chords,
+                // or messages to unsupported control types.
+                match action {
+                    Action::Click(_, _)
+                        if name == "button" || name.starts_with("windowsforms10.button.") =>
+                    {
+                        check(root, pid, title)?;
+                        if target(root, pid, x, y)? != child || class(child) != name {
+                            return Err("Элемент изменился".into());
+                        }
+                        send(child, BM_CLICK, 0, 0)?;
+                    }
+                    Action::Text(_, _, text)
+                        if name == "edit" || name.starts_with("windowsforms10.edit.") =>
+                    {
+                        let style = unsafe { GetWindowLongW(child, GWL_STYLE) };
+                        if style & (ES_PASSWORD | ES_READONLY) != 0 {
+                            return Err("Защищённое или недоступное для редактирования поле".into());
+                        }
+                        check(root, pid, title)?;
+                        if target(root, pid, x, y)? != child
+                            || class(child) != name
+                            || unsafe { GetWindowLongW(child, GWL_STYLE) }
+                                & (ES_PASSWORD | ES_READONLY)
+                                != 0
+                        {
+                            return Err("Элемент изменился".into());
+                        }
+                        // EM_REPLACESEL is a system message below WM_USER; Windows marshals UTF-16.
+                        let utf16: Vec<u16> =
+                            text.encode_utf16().chain(std::iter::once(0)).collect();
+                        send(child, 0x00C2, 1, utf16.as_ptr() as isize)?;
+                    }
+                    _ => return Err("Этот тип элемента пока не поддерживается".into()),
+                }
+            }
+        }
+        Ok(())
     }
     struct Surface {
         hwnd: HWND,
@@ -345,6 +589,9 @@ mod platform {
     pub fn capture(_: usize, _: u32, _: &str) -> Result<image::DynamicImage, String> {
         Err("Доступно только в Windows".into())
     }
+    pub fn action(_: usize, _: u32, _: &str, _: Action<'_>) -> Result<(), String> {
+        Err("Доступно только в Windows".into())
+    }
 }
 
 #[cfg(test)]
@@ -353,6 +600,17 @@ mod tests {
     #[test]
     fn desktop_catalog_and_validation() {
         assert_eq!(catalog().as_array().unwrap().len(), 2);
+        assert_eq!(control_catalog().as_array().unwrap().len(), 6);
+        assert!(control_call(
+            "insert_text",
+            &json!({"handle":"0x1","pid":1,"title":"t","x":1,"y":1,"text":"a\nb"})
+        )
+        .is_err());
+        assert!(control_call(
+            "click_control",
+            &json!({"handle":"0x1","pid":1,"title":"t","x":-1,"y":1})
+        )
+        .is_err());
         assert!(call("click", &json!({})).is_err());
         assert!(call("list_windows", &json!({"extra":1})).is_err());
         assert!(call(

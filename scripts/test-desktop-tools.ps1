@@ -9,6 +9,23 @@ if ($Fixture) {
     $form.StartPosition = 'CenterScreen'
     $form.BackColor = [System.Drawing.Color]::FromArgb(30, 170, 85)
     $form.ShowInTaskbar = $true
+    $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+    $button = New-Object System.Windows.Forms.Button
+    $button.Text = 'Test action'
+    $button.Location = New-Object System.Drawing.Point(12,12)
+    $button.Size = New-Object System.Drawing.Size(150,30)
+    $button.Add_Click({ $form.BackColor = [System.Drawing.Color]::FromArgb(30,70,210) })
+    $form.Controls.Add($button)
+    $edit = New-Object System.Windows.Forms.TextBox
+    $edit.Location = New-Object System.Drawing.Point(12,55)
+    $edit.Size = New-Object System.Drawing.Size(180,25)
+    $edit.Add_TextChanged({ if ($edit.Text -ceq 'RUST_COS_INPUT') { $form.BackColor = [System.Drawing.Color]::FromArgb(210,55,30) } })
+    $form.Controls.Add($edit)
+    $password = New-Object System.Windows.Forms.TextBox
+    $password.Location = New-Object System.Drawing.Point(12,90)
+    $password.Size = New-Object System.Drawing.Size(180,25)
+    $password.UseSystemPasswordChar = $true
+    $form.Controls.Add($password)
     [System.Windows.Forms.Application]::Run($form)
     exit
 }
@@ -23,7 +40,7 @@ try {
     $fixtureProcess = Start-Process powershell.exe -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File', ('"' + $PSCommandPath + '"'),'-Fixture','-Title', ('"' + $title + '"')) -PassThru
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $exe
-    $info.Arguments = '--desktop-mcp'
+    $info.Arguments = '--desktop-control-mcp'
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true
@@ -50,7 +67,7 @@ try {
     $server.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
     $server.StandardInput.Flush()
     $tools = Send-Rpc 'tools/list' @{}
-    if (($tools.tools | Measure-Object).Count -ne 2) { throw 'Unexpected tool count' }
+    if (($tools.tools | Measure-Object).Count -ne 6) { throw 'Unexpected tool count' }
     $target = $null
     for ($i=0; $i -lt 30 -and !$target; $i++) {
         $list = Invoke-Tool 'list_windows' @{}
@@ -76,6 +93,41 @@ try {
         if ($pixel.G -lt 130 -or $pixel.R -gt 80 -or $pixel.B -gt 135) { throw 'Synthetic green surface not captured' }
         Write-Output ("PASS: actual synthetic window JPEG {0}x{1} ({2} bytes), green pixel verified" -f $bitmap.Width,$bitmap.Height,$bytes.Length)
     } finally { $bitmap.Dispose(); $stream.Dispose() }
+    $identity = @{handle=$target.handle;pid=$target.pid;title=$target.title}
+    function Assert-Color([string]$color) {
+        $shot = Invoke-Tool 'capture_window' $identity
+        if ($shot.isError) { throw 'Post-action capture failed' }
+        $img = $shot.content | Where-Object {$_.type -eq 'image'} | Select-Object -First 1
+        $stream = New-Object System.IO.MemoryStream(,[Convert]::FromBase64String($img.data))
+        $bitmap = [System.Drawing.Bitmap]::FromStream($stream)
+        try {
+            $p = $bitmap.GetPixel([int]($bitmap.Width/2),[int]($bitmap.Height/2))
+            if ($color -eq 'blue' -and ($p.B -lt 150 -or $p.R -gt 80)) { throw 'Button event not observed' }
+            if ($color -eq 'red' -and ($p.R -lt 150 -or $p.B -gt 80)) { throw 'Text change event not observed' }
+        } finally {$bitmap.Dispose();$stream.Dispose()}
+    }
+    $badClick = Invoke-Tool 'click_control' ($identity + @{x=300;y=180})
+    if (!$badClick.isError) { throw 'Unsupported target accepted' }
+    $protected = Invoke-Tool 'insert_text' ($identity + @{x=30;y=98;text='synthetic'})
+    if (!$protected.isError) { throw 'Password control accepted' }
+    Write-Output 'PASS: unsupported target and password control rejected'
+    $activation = Invoke-Tool 'activate_window' $identity
+    if ($activation.isError) { Write-Output 'LIMITATION: Windows refused foreground activation' } else { Write-Output 'PASS: foreground activation verified' }
+    $clicked = Invoke-Tool 'click_control' ($identity + @{x=30;y=25})
+    if ($clicked.isError) { throw ('Click failed: ' + $clicked.content[0].text) }
+    Start-Sleep -Milliseconds 150
+    Assert-Color 'blue'
+    Write-Output 'PASS: native button click changed fixture color'
+    $typed = Invoke-Tool 'insert_text' ($identity + @{x=30;y=64;text='RUST_COS_INPUT'})
+    if ($typed.isError) { throw ('Text insertion failed: ' + $typed.content[0].text) }
+    Start-Sleep -Milliseconds 150
+    Assert-Color 'red'
+    Write-Output 'PASS: native edit received exact synthetic text'
+    $minimized = Invoke-Tool 'minimize_window' $identity
+    if ($minimized.isError) { throw 'Minimize failed' }
+    $afterMinimize = Invoke-Tool 'capture_window' $identity
+    if (!$afterMinimize.isError) { throw 'Minimized window capture accepted' }
+    Write-Output 'PASS: minimize and rejection of minimized capture'
     $fixtureProcess.CloseMainWindow() | Out-Null
     if (!$fixtureProcess.WaitForExit(5000)) { throw 'Fixture did not close' }
     $gone = Invoke-Tool 'capture_window' @{handle=$target.handle;pid=$target.pid;title=$target.title}

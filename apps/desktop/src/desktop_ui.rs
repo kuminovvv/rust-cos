@@ -7,13 +7,17 @@ use std::sync::{atomic::Ordering, mpsc::TryRecvError};
 #[derive(Default)]
 pub struct DesktopUi {
     job: Option<Job>,
-    capture: bool,
+    operation: String,
     discard: bool,
     windows: Vec<Value>,
     selected: Option<usize>,
     preview: Option<egui::TextureHandle>,
     error: Option<String>,
     loaded: bool,
+    x: i32,
+    y: i32,
+    input: String,
+    status: Option<String>,
 }
 impl DesktopUi {
     pub fn busy(&self) -> bool {
@@ -29,14 +33,17 @@ impl DesktopUi {
         self.preview = None;
         self.error = None;
         self.loaded = false;
+        self.input.clear();
+        self.status = None;
     }
-    fn start(&mut self, capture: bool, arguments: Value) {
+    fn start(&mut self, operation: &str, arguments: Value) {
         if self.busy() {
             return;
         }
         self.preview = None;
         self.error = None;
-        self.capture = capture;
+        self.operation = operation.into();
+        self.status = None;
         self.discard = false;
         match std::env::current_exe() {
             Ok(exe) => {
@@ -44,15 +51,10 @@ impl DesktopUi {
                     ServerConfig {
                         name: super::desktop_tools::SERVER.into(),
                         executable: exe.display().to_string(),
-                        args: vec![super::desktop_tools::ARG.into()],
+                        args: vec![super::desktop_tools::CONTROL_ARG.into()],
                     },
                     Operation::Call {
-                        name: if capture {
-                            "capture_window"
-                        } else {
-                            "list_windows"
-                        }
-                        .into(),
+                        name: operation.into(),
                         arguments,
                     },
                 ))
@@ -76,7 +78,7 @@ impl DesktopUi {
         }
         match result {
             Ok(Output::Result(value)) if value["isError"] == false => {
-                if self.capture {
+                if self.operation == "capture_window" {
                     let result = value["content"]
                         .as_array()
                         .and_then(|c| {
@@ -102,7 +104,7 @@ impl DesktopUi {
                         }
                         Err(e) => self.error = Some(e),
                     }
-                } else {
+                } else if self.operation == "list_windows" {
                     match value["content"][0]["text"]
                         .as_str()
                         .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
@@ -113,6 +115,16 @@ impl DesktopUi {
                         }
                         _ => self.error = Some("Некорректный список окон".into()),
                     }
+                } else {
+                    self.status = Some("Windows приняла действие. Обновите список или снимок для проверки результата.".into());
+                    if let Some(window) = self.selected.and_then(|i| self.windows.get_mut(i)) {
+                        match self.operation.as_str() {
+                            "activate_window" => window["minimized"] = json!(false),
+                            "minimize_window" => window["minimized"] = json!(true),
+                            _ => {}
+                        }
+                    }
+                    self.input.clear();
                 }
             }
             Ok(Output::Result(value)) => {
@@ -140,7 +152,7 @@ impl DesktopUi {
             self.windows.clear();
             self.selected = None;
             self.loaded = false;
-            self.start(false, json!({}));
+            self.start("list_windows", json!({}));
         }
         if self.busy() {
             ui.horizontal(|ui| {
@@ -176,6 +188,8 @@ impl DesktopUi {
                     self.selected = Some(i);
                     self.preview = None;
                     self.error = None;
+                    self.input.clear();
+                    self.status = None;
                 }
             }
         }
@@ -196,8 +210,49 @@ impl DesktopUi {
                 )
                 .clicked()
             {
-                self.start(true, arguments);
+                self.start("capture_window", arguments.clone());
             }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!blocked && !self.busy(), egui::Button::new("Активировать"))
+                    .clicked()
+                {
+                    self.start("activate_window", arguments.clone());
+                }
+                if ui
+                    .add_enabled(
+                        !blocked && !self.busy() && !minimized,
+                        egui::Button::new("Свернуть окно"),
+                    )
+                    .clicked()
+                {
+                    self.start("minimize_window", arguments.clone());
+                }
+            });
+            ui.add_space(8.0);
+            ui.collapsing("Действия с элементами окна", |ui| {
+                ui.label("Координаты в физических пикселях от левого верхнего угла клиентской области (без заголовка и рамки). Поддерживаются стандартные кнопки и текстовые поля Windows, не глобальная мышь или клавиатура.");
+                ui.add_enabled_ui(!blocked && !self.busy() && !minimized, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("X");
+                        ui.add(egui::DragValue::new(&mut self.x).range(0..=32767));
+                        ui.label("Y");
+                        ui.add(egui::DragValue::new(&mut self.y).range(0..=32767));
+                    });
+                    let mut args = arguments.clone();
+                    args["x"] = json!(self.x);
+                    args["y"] = json!(self.y);
+                    if ui.button("Нажать кнопку").clicked() { self.start("click_control", args.clone()); }
+                    ui.add(egui::TextEdit::singleline(&mut self.input).hint_text("Обычный текст (не пароль)").desired_width(f32::INFINITY).char_limit(1024));
+                    if ui.add_enabled(!self.busy() && !self.input.is_empty(), egui::Button::new("Вставить текст в поле")).clicked() {
+                        args["text"] = json!(self.input);
+                        self.start("insert_text",args);
+                    }
+                });
+            });
+        }
+        if let Some(status) = &self.status {
+            ui.label(status);
         }
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
