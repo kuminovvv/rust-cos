@@ -20,4 +20,6 @@ Accepted: 0% (0/15). In development: 00 Audit; preliminary native prototype and 
 
 - Reproduced the Windows folder-picker problem: the shell opened rustyfiles instead of a selection dialog. Replaced project selection and Markdown export with in-app path dialogs, directory navigation and no-overwrite export. Installed build verified; GUI selected a synthetic project, created a chat and saved its Markdown file.
 
-Next: attachments, provider/model controls, streaming, MCP and sync; verify rich Markdown and cancellation, complete provider and UI architecture acceptance and parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
+- Attachments v1: shared in-app file picker for project selection, import and attachments; composer chips/removal, per-chat pending attachments in memory, SQLite schema v3 snapshots linked to user messages, UTF-8 text forwarded as JSON data and PNG/JPEG via the official CLI image flag. Nine offline tests passed. Live GUI test sent a synthetic text and PNG and returned the exact expected marker and color; both attachment labels and the response survived application restart.
+
+Next: attachment previews and restoring saved files in the UI, additional formats, model/effort controls, genuine streaming, MCP and sync; verify rich Markdown and cancellation, complete provider and UI architecture acceptance and parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.

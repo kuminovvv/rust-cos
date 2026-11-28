@@ -1,15 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use eframe::egui::{self, TextEdit};
 use rust_cos_core::{
+    attachments::{Attachment, MAX_ATTACHMENTS},
     provider::{self, Event, Run},
     Chat, Message, Store,
 };
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{atomic::Ordering, mpsc},
-    time::Duration,
-};
+use std::{collections::HashMap, path::PathBuf, sync::atomic::Ordering, time::Duration};
 mod icons;
 mod ui;
 
@@ -68,28 +64,34 @@ struct App {
     rename: Option<(i64, String)>,
     saved_preferences: (bool, bool, bool, String),
     closing: bool,
-    file_dialog: Option<mpsc::Receiver<DialogResult>>,
     project_picker: Option<ProjectPicker>,
     export_picker: Option<(i64, String)>,
+    pending_attachments: Vec<Attachment>,
+    attachment_drafts: HashMap<i64, Vec<Attachment>>,
 }
 
-enum DialogResult {
-    Import(Option<PathBuf>),
+#[derive(Clone, Copy)]
+enum PickerPurpose {
+    Project(bool),
+    Attach(Option<i64>),
+    Import,
 }
 
 struct ProjectPicker {
     path: String,
-    start_chat: bool,
+    purpose: PickerPurpose,
     directories: Vec<PathBuf>,
+    files: Vec<PathBuf>,
     error: Option<String>,
 }
 
 impl ProjectPicker {
-    fn new(path: String, start_chat: bool) -> Self {
+    fn new(path: String, purpose: PickerPurpose) -> Self {
         let mut picker = Self {
             path,
-            start_chat,
+            purpose,
             directories: Vec::new(),
+            files: Vec::new(),
             error: None,
         };
         picker.refresh();
@@ -97,15 +99,23 @@ impl ProjectPicker {
     }
     fn refresh(&mut self) {
         self.directories.clear();
+        self.files.clear();
         self.error = None;
         match std::fs::read_dir(self.path.trim()) {
             Ok(entries) => {
-                self.directories = entries
-                    .flatten()
-                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-                    .map(|entry| entry.path())
-                    .collect();
+                for entry in entries.flatten() {
+                    if let Ok(kind) = entry.file_type() {
+                        if kind.is_dir() {
+                            self.directories.push(entry.path());
+                        } else if kind.is_file()
+                            && !matches!(self.purpose, PickerPurpose::Project(_))
+                        {
+                            self.files.push(entry.path());
+                        }
+                    }
+                }
                 self.directories.sort();
+                self.files.sort();
             }
             Err(e) => self.error = Some(format!("Не удалось открыть папку: {e}")),
         }
@@ -150,9 +160,10 @@ impl App {
             rename: None,
             saved_preferences: (dark, sidebar, inspector, workspace),
             closing: false,
-            file_dialog: None,
             project_picker: None,
             export_picker: None,
+            pending_attachments: Vec::new(),
+            attachment_drafts: HashMap::new(),
         };
         s.reload();
         if let Some(id) = s.chats.first().map(|c| c.id) {
@@ -175,8 +186,11 @@ impl App {
             if let Some(previous) = self.selected {
                 self.drafts
                     .insert(previous, std::mem::take(&mut self.prompt));
+                self.attachment_drafts
+                    .insert(previous, std::mem::take(&mut self.pending_attachments));
             }
             self.prompt = self.drafts.remove(&id).unwrap_or_default();
+            self.pending_attachments = self.attachment_drafts.remove(&id).unwrap_or_default();
             self.allow_write = false;
         }
         self.selected = Some(id);
@@ -208,35 +222,35 @@ impl App {
     }
 
     fn choose_project(&mut self, start_chat: bool) {
-        self.project_picker = Some(ProjectPicker::new(self.workspace.clone(), start_chat));
+        self.project_picker = Some(ProjectPicker::new(
+            self.workspace.clone(),
+            PickerPurpose::Project(start_chat),
+        ));
     }
 
-    fn open_dialog(&mut self, task: impl FnOnce() -> DialogResult + Send + 'static) {
-        if self.file_dialog.is_some() {
-            return;
-        }
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(task());
-        });
-        self.file_dialog = Some(rx);
+    fn choose_attachment(&mut self) {
+        let path = self
+            .current
+            .as_ref()
+            .filter(|c| !c.archive)
+            .map(|c| c.workspace.clone())
+            .unwrap_or_else(|| self.workspace.clone());
+        self.project_picker = Some(ProjectPicker::new(
+            path,
+            PickerPurpose::Attach(self.selected),
+        ));
     }
 
-    fn poll_dialog(&mut self) {
-        let Some(rx) = &self.file_dialog else { return };
-        let result = match rx.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.file_dialog = None;
-                self.error = Some("Не удалось открыть файловый диалог.".into());
-                return;
-            }
-        };
-        self.file_dialog = None;
-        if let DialogResult::Import(Some(path)) = result {
-            self.import_path = path.display().to_string();
+    fn add_attachment(&mut self, path: &std::path::Path) -> Result<(), String> {
+        if self.pending_attachments.len() >= MAX_ATTACHMENTS {
+            return Err("Не более четырёх вложений на сообщение".into());
         }
+        if self.current.as_ref().is_some_and(|c| c.archive) {
+            return Err("Архив доступен только для чтения".into());
+        }
+        self.pending_attachments.push(Attachment::load(path)?);
+        self.error = None;
+        Ok(())
     }
 
     fn add_project_path(&mut self, path: PathBuf, start_chat: bool) {
@@ -294,13 +308,17 @@ impl App {
         ));
     }
     fn send(&mut self) {
-        if self.active.is_some() || self.prompt.trim().is_empty() {
+        if self.active.is_some()
+            || (self.prompt.trim().is_empty() && self.pending_attachments.is_empty())
+        {
             return;
         }
         if self.selected.is_none() {
             let draft = std::mem::take(&mut self.prompt);
+            let attachments = std::mem::take(&mut self.pending_attachments);
             self.new_chat();
             self.prompt = draft;
+            self.pending_attachments = attachments;
         }
         let Some(id) = self.selected else { return };
         let Some(chat) = self
@@ -311,7 +329,11 @@ impl App {
         else {
             return;
         };
-        let prompt = self.prompt.trim().to_owned();
+        let prompt = if self.prompt.trim().is_empty() {
+            "Посмотри прикреплённые файлы.".into()
+        } else {
+            self.prompt.trim().to_owned()
+        };
         if chat.archive {
             self.error = Some("Импортированные чаты доступны только для чтения.".into());
             return;
@@ -323,21 +345,26 @@ impl App {
             return;
         }
         self.error = None;
-        if let Err(e) = self.store.add_message(id, "user", &prompt) {
+        if let Err(e) =
+            self.store
+                .add_message_with_attachments(id, "user", &prompt, &self.pending_attachments)
+        {
             self.error = Some(e.to_string());
             return;
         }
         self.prompt.clear();
+        let attachments = std::mem::take(&mut self.pending_attachments);
         self.reload();
         self.select(id);
         self.status = "Агент работает…".into();
         self.active = Some((
             id,
-            provider::start(
+            provider::start_with_attachments(
                 PathBuf::from(chat.workspace),
                 prompt,
                 chat.thread,
                 self.allow_write,
+                attachments,
             ),
         ));
     }
@@ -398,7 +425,6 @@ impl eframe::App for App {
             ui::configure_style(ctx, self.dark);
         }
         self.poll();
-        self.poll_dialog();
         if self.active.is_some() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = true;
@@ -411,7 +437,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if self.active.is_some() || self.file_dialog.is_some() {
+        if self.active.is_some() {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
         self.render_workspace(ctx);
@@ -441,7 +467,7 @@ impl eframe::App for App {
                 ui.add(TextEdit::singleline(&mut self.import_account).hint_text("Название аккаунта"));
                 ui.add(TextEdit::singleline(&mut self.import_path).hint_text("Путь к conversations.json"));
                 if ui.button("Выбрать файл…").clicked(){
-                    self.open_dialog(||DialogResult::Import(rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()));
+                    self.project_picker = Some(ProjectPicker::new(self.workspace.clone(), PickerPurpose::Import));
                 }
                 if ui.add_enabled(self.active.is_none() && !self.import_path.trim().is_empty() && !self.import_account.trim().is_empty(),egui::Button::new("Импортировать локально")).clicked(){
                     let result=std::fs::read_to_string(self.import_path.trim()).map_err(|e|e.to_string()).and_then(|json|self.store.import_archive(&json,&self.import_account));
@@ -469,6 +495,8 @@ impl eframe::App for App {
                                     self.messages.clear();
                                     self.prompt.clear();
                                     self.drafts.remove(&id);
+                                    self.pending_attachments.clear();
+                                    self.attachment_drafts.remove(&id);
                                     self.allow_write = false;
                                     self.reload();
                                 }
@@ -480,10 +508,18 @@ impl eframe::App for App {
         }
         if let Some(mut picker) = self.project_picker.take() {
             let mut keep = true;
-            egui::Window::new("Выберите папку проекта")
+            let title = match picker.purpose {
+                PickerPurpose::Project(_) => "Выберите папку проекта",
+                PickerPurpose::Attach(_) => "Добавить вложение",
+                PickerPurpose::Import => "Выберите conversations.json",
+            };
+            egui::Window::new(title)
                 .collapsible(false)
                 .default_width(520.0)
                 .show(ctx, |ui| {
+                    if matches!(picker.purpose, PickerPurpose::Attach(_)) {
+                        ui.label("PNG/JPEG до 8 МБ, UTF-8 до 64 КБ. При отправке содержимое получит Codex.");
+                    }
                     ui.horizontal(|ui| {
                         if ui.button("Вверх").clicked() {
                             if let Some(parent) = PathBuf::from(picker.path.trim()).parent() {
@@ -510,6 +546,12 @@ impl eframe::App for App {
                         .show(ui, |ui| {
                             for path in &picker.directories {
                                 let name = path.file_name().unwrap_or_default().to_string_lossy();
+                                if ui.selectable_label(false, format!("{name}/")).clicked() {
+                                    next = Some(path.display().to_string());
+                                }
+                            }
+                            for path in &picker.files {
+                                let name = path.file_name().unwrap_or_default().to_string_lossy();
                                 if ui.selectable_label(false, name).clicked() {
                                     next = Some(path.display().to_string());
                                 }
@@ -517,22 +559,41 @@ impl eframe::App for App {
                         });
                     if let Some(path) = next {
                         picker.path = path;
-                        picker.refresh();
+                        if PathBuf::from(&picker.path).is_dir() { picker.refresh(); }
                     }
                     ui.horizontal(|ui| {
                         if ui.button("Отмена").clicked() {
                             keep = false;
                         }
                         let path = PathBuf::from(picker.path.trim());
+                        let folder = matches!(picker.purpose, PickerPurpose::Project(_));
                         if ui
                             .add_enabled(
-                                path.is_absolute() && path.is_dir(),
-                                egui::Button::new("Выбрать папку"),
+                                path.is_absolute() && if folder { path.is_dir() } else { path.is_file() },
+                                egui::Button::new(if folder { "Выбрать папку" } else { "Выбрать файл" }),
                             )
                             .clicked()
                         {
-                            self.add_project_path(path, picker.start_chat);
-                            keep = false;
+                            match picker.purpose {
+                                PickerPurpose::Project(start_chat) => {
+                                    self.add_project_path(path, start_chat);
+                                    keep = false;
+                                }
+                                PickerPurpose::Attach(chat) => {
+                                    if self.selected != chat {
+                                        picker.error = Some("Чат изменился. Откройте выбор вложения заново.".into());
+                                    } else {
+                                        match self.add_attachment(&path) {
+                                            Ok(()) => keep = false,
+                                            Err(error) => picker.error = Some(error),
+                                        }
+                                    }
+                                }
+                                PickerPurpose::Import => {
+                                    self.import_path = path.display().to_string();
+                                    keep = false;
+                                }
+                            }
                         }
                     });
                 });

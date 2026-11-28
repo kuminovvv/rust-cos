@@ -1,6 +1,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
 use std::path::Path;
 
+pub mod attachments;
 pub mod import;
 pub mod provider;
 
@@ -17,6 +18,7 @@ pub struct Chat {
 pub struct Message {
     pub role: String,
     pub content: String,
+    pub attachments: Vec<attachments::AttachmentInfo>,
 }
 
 pub struct Store(Connection);
@@ -45,7 +47,11 @@ impl Store {
              CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS projects(path TEXT PRIMARY KEY);
              INSERT OR IGNORE INTO projects(path) SELECT DISTINCT workspace FROM chats WHERE workspace<>'';
-             PRAGMA user_version=2;"
+             CREATE TABLE IF NOT EXISTS attachments(
+                id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('text','png','jpeg')), data BLOB NOT NULL);
+             CREATE INDEX IF NOT EXISTS attachments_message ON attachments(message_id,id);
+             PRAGMA user_version=3;"
         )?;
         Ok(Self(conn))
     }
@@ -109,6 +115,13 @@ impl Store {
                 _ => "Система",
             };
             output.push_str(&format!("## {role}\n\n{}\n\n", msg.content));
+            for attachment in msg.attachments {
+                output.push_str(&format!(
+                    "Вложение: {} ({} байт)\n\n",
+                    attachment.name.replace(['\r', '\n'], " "),
+                    attachment.bytes
+                ));
+            }
         }
         Ok(output)
     }
@@ -141,24 +154,74 @@ impl Store {
     }
 
     pub fn messages(&self, id: i64) -> SqlResult<Vec<Message>> {
+        let mut attachments_by_message =
+            std::collections::HashMap::<i64, Vec<attachments::AttachmentInfo>>::new();
+        let mut attached = self.0.prepare(
+            "SELECT a.message_id,a.name,length(a.data) FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.chat_id=?1 ORDER BY a.id"
+        )?;
+        for row in attached.query_map([id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                attachments::AttachmentInfo {
+                    name: r.get(1)?,
+                    bytes: r.get(2)?,
+                },
+            ))
+        })? {
+            let (message_id, info) = row?;
+            attachments_by_message
+                .entry(message_id)
+                .or_default()
+                .push(info);
+        }
         let mut statement = self
             .0
-            .prepare("SELECT role,content FROM messages WHERE chat_id=?1 ORDER BY id")?;
+            .prepare("SELECT role,content,id FROM messages WHERE chat_id=?1 ORDER BY id")?;
         let rows = statement.query_map([id], |r| {
             Ok(Message {
                 role: r.get(0)?,
                 content: r.get(1)?,
+                attachments: attachments_by_message
+                    .remove(&r.get::<_, i64>(2)?)
+                    .unwrap_or_default(),
             })
         })?;
         rows.collect()
     }
 
     pub fn add_message(&mut self, id: i64, role: &str, content: &str) -> SqlResult<()> {
+        self.add_message_with_attachments(id, role, content, &[])
+    }
+
+    pub fn add_message_with_attachments(
+        &mut self,
+        id: i64,
+        role: &str,
+        content: &str,
+        attachments: &[attachments::Attachment],
+    ) -> SqlResult<()> {
+        if attachments.len() > attachments::MAX_ATTACHMENTS
+            || (!attachments.is_empty() && role != "user")
+        {
+            return Err(rusqlite::Error::InvalidParameterName("attachments".into()));
+        }
         let tx = self.0.transaction()?;
         tx.execute(
             "INSERT INTO messages(chat_id,role,content) VALUES(?1,?2,?3)",
             params![id, role, content],
         )?;
+        let message_id = tx.last_insert_rowid();
+        for attachment in attachments {
+            tx.execute(
+                "INSERT INTO attachments(message_id,name,kind,data) VALUES(?1,?2,?3,?4)",
+                params![
+                    message_id,
+                    attachment.name,
+                    attachment.kind.key(),
+                    attachment.bytes
+                ],
+            )?;
+        }
         if role == "user" {
             let title: String = content
                 .split_whitespace()
@@ -227,6 +290,38 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn attachment_snapshot_persists_and_cascades() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "snapshot").unwrap();
+        let snapshot = attachments::Attachment::load(&path).unwrap();
+        let db = dir.path().join("test.sqlite");
+        let mut store = Store::open(&db).unwrap();
+        let id = store.new_chat("test").unwrap();
+        store
+            .add_message_with_attachments(id, "user", "read", &[snapshot])
+            .unwrap();
+        std::fs::write(&path, "changed").unwrap();
+        drop(store);
+        let store = Store::open(&db).unwrap();
+        assert_eq!(
+            store.messages(id).unwrap()[0].attachments[0].name,
+            "notes.txt"
+        );
+        let data: Vec<u8> = store
+            .0
+            .query_row("SELECT data FROM attachments", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(data, b"snapshot");
+        assert!(store.export_markdown(id).unwrap().contains("notes.txt"));
+        store.delete_chat(id).unwrap();
+        let count: i64 = store
+            .0
+            .query_row("SELECT count(*) FROM attachments", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
     #[test]
     fn local_history_search_and_delete() {
         let mut s = Store::open(":memory:").unwrap();

@@ -47,6 +47,7 @@ pub fn parse(json: &str) -> Result<Vec<ArchivedChat>, String> {
                     messages.push(Message {
                         role: role.into(),
                         content: text,
+                        attachments: Vec::new(),
                     })
                 }
             }

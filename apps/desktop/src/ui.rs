@@ -774,7 +774,13 @@ impl App {
                 let width = (chat_area.width() - 40.0).clamp(300.0, 704.0);
                 let left = chat_area.center().x - width / 2.0;
                 let archive = self.current.as_ref().is_some_and(|c| c.archive);
-                let composer_h = if archive { 44.0 } else { 104.0 };
+                let composer_h = if archive {
+                    44.0
+                } else if self.pending_attachments.is_empty() {
+                    104.0
+                } else {
+                    138.0
+                };
                 let status_h = if self.error.is_some() { 44.0 } else { 24.0 };
                 let composer_bottom = content.bottom() - status_h - 10.0;
                 let composer = Rect::from_min_size(
@@ -823,6 +829,24 @@ impl App {
                                                             .wrap()
                                                             .selectable(true),
                                                         );
+                                                        for attachment in &msg.attachments {
+                                                            ui.horizontal(|ui| {
+                                                                ui.add(super::icons::image(
+                                                                    ui, "file-02", 16.0, p.muted,
+                                                                ));
+                                                                ui.label(
+                                                                    RichText::new(format!(
+                                                                        "{} · {} КБ",
+                                                                        attachment.name,
+                                                                        attachment
+                                                                            .bytes
+                                                                            .div_ceil(1024)
+                                                                    ))
+                                                                    .size(12.0)
+                                                                    .color(p.muted),
+                                                                );
+                                                            });
+                                                        }
                                                     },
                                                 );
                                             });
@@ -881,6 +905,44 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(13, 9))
                         .show(ui, |ui| {
                             ui.set_width(width - 26.0);
+                            if !self.pending_attachments.is_empty() {
+                                let mut remove = None;
+                                ScrollArea::horizontal().max_height(32.0).show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        for (i, attachment) in
+                                            self.pending_attachments.iter().enumerate()
+                                        {
+                                            let info = attachment.info();
+                                            let short =
+                                                info.name.chars().take(24).collect::<String>();
+                                            Frame::new()
+                                                .fill(p.surface)
+                                                .corner_radius(8)
+                                                .inner_margin(4)
+                                                .show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(
+                                                            RichText::new(format!(
+                                                                "{short} · {} КБ",
+                                                                info.bytes.div_ceil(1024)
+                                                            ))
+                                                            .size(12.0),
+                                                        )
+                                                        .on_hover_text(&info.name);
+                                                        if icon(ui, "cancel-01", "Удалить вложение")
+                                                            .clicked()
+                                                        {
+                                                            remove = Some(i);
+                                                        }
+                                                    });
+                                                });
+                                        }
+                                    });
+                                });
+                                if let Some(index) = remove {
+                                    self.pending_attachments.remove(index);
+                                }
+                            }
                             let editor = ui.add_sized(
                                 [width - 26.0, 48.0],
                                 TextEdit::multiline(&mut self.prompt)
@@ -892,10 +954,27 @@ impl App {
                                 && ui
                                     .input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Enter));
                             ui.horizontal(|ui| {
-                                if icon(ui, "add-01", "Рабочая папка и настройки").clicked()
-                                {
-                                    self.settings = true;
-                                }
+                                ui.menu_image_button(
+                                    super::icons::image(ui, "add-01", 18.0, p.muted),
+                                    |ui| {
+                                        if ui
+                                            .add_enabled(
+                                                self.pending_attachments.len()
+                                                    < rust_cos_core::attachments::MAX_ATTACHMENTS,
+                                                Button::new("Добавить файл или изображение"),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.choose_attachment();
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("Рабочая папка и настройки").clicked()
+                                        {
+                                            self.settings = true;
+                                            ui.close_menu();
+                                        }
+                                    },
+                                );
                                 ui.menu_button(
                                     RichText::new(if self.allow_write {
                                         "Запись в папку"
@@ -941,7 +1020,8 @@ impl App {
                                             run.cancel.store(true, Ordering::Relaxed);
                                         }
                                     } else {
-                                        let ready = !self.prompt.trim().is_empty();
+                                        let ready = !self.prompt.trim().is_empty()
+                                            || !self.pending_attachments.is_empty();
                                         if ui
                                             .add_enabled(
                                                 ready,
