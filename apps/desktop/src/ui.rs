@@ -157,7 +157,7 @@ fn icon(ui: &mut Ui, name: &str, tip: &str) -> egui::Response {
     super::icons::paint(
         ui,
         name,
-        Rect::from_center_size(rect.center(), Vec2::splat(22.0)),
+        Rect::from_center_size(rect.center(), Vec2::splat(18.0)),
         if response.hovered() { p.text } else { p.icon },
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
@@ -186,10 +186,17 @@ fn icon_row(
         super::icons::paint(
             ui,
             name,
-            Rect::from_center_size(egui::pos2(left + 10.0, rect.center().y), Vec2::splat(20.0)),
+            Rect::from_center_size(
+                egui::pos2(left + 8.0, rect.center().y),
+                Vec2::splat(if name.starts_with("arrow-") {
+                    14.0
+                } else {
+                    16.0
+                }),
+            ),
             p.icon,
         );
-        left += 24.0;
+        left += 20.0;
     }
     let max_chars = ((rect.right() - left - 10.0) / 7.0).max(3.0) as usize;
     let shown = if label.chars().count() > max_chars {
@@ -217,7 +224,7 @@ fn icon_row(
 }
 fn source_label(ui: &mut Ui, name: &str, label: &str, p: Palette) -> egui::Response {
     ui.horizontal(|ui| {
-        ui.add(super::icons::image(ui, name, 20.0, p.icon));
+        ui.add(super::icons::image(ui, name, 16.0, p.icon));
         ui.add(egui::Label::new(RichText::new(label).size(12.0)).truncate())
     })
     .inner

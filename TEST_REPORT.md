@@ -21,4 +21,6 @@ Hugeicons update: PASS — cargo fmt, Clippy with warnings denied, all 5 offline
 
 Icon sharpness and theme fix: PASS — Clippy, 6 offline tests (including 21 SVGs at seven physical sizes and DPI size mapping), release build and installed executable hash verification. On the Windows development machine verified dark → light → dark via UI screenshots: native title bar changes color, unwanted black panel dividers are gone, icons are larger and clearer. Physical testing across multiple monitors/DPI settings remains pending; live provider smoke not repeated for this UI-only change.
 
+Compact icon refinement: PASS — 6 offline tests, including rasterization at 14 and 16 physical pixels, Clippy, release build and matching installed executable hash. Native window visually inspected after installation, including maximized dark layout. Angular arrow assets derived from the bundled MIT originals; no Pro SVG files added. User visual acceptance and physical multi-DPI testing remain pending.
+
 Remaining: visual design acceptance, GPUI comparison, ordinary ChatGPT integration, full feature parity, security and installer acceptance. No stage is marked accepted.

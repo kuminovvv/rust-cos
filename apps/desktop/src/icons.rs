@@ -7,7 +7,7 @@ fn source(name: &str) -> Option<&'static [u8]> {
         "add-01" => include_bytes!("../assets/icons/add-01-stroke-rounded.svg"),
         "search-01" => include_bytes!("../assets/icons/search-01-stroke-rounded.svg"),
         "sidebar-left" => include_bytes!("../assets/icons/sidebar-left-stroke-rounded.svg"),
-        "arrow-left-01" => include_bytes!("../assets/icons/arrow-left-01-stroke-rounded.svg"),
+        "arrow-left-01" => include_bytes!("../assets/icons/arrow-left-01-angular.svg"),
         "menu-01" => include_bytes!("../assets/icons/menu-01-stroke-rounded.svg"),
         "copy-01" => include_bytes!("../assets/icons/copy-01-stroke-rounded.svg"),
         "settings-01" => include_bytes!("../assets/icons/settings-01-stroke-rounded.svg"),
@@ -15,10 +15,10 @@ fn source(name: &str) -> Option<&'static [u8]> {
         "moon-01" => include_bytes!("../assets/icons/moon-01-stroke-rounded.svg"),
         "edit-02" => include_bytes!("../assets/icons/edit-02-stroke-rounded.svg"),
         "folder-01" => include_bytes!("../assets/icons/folder-01-stroke-rounded.svg"),
-        "arrow-down-01" => include_bytes!("../assets/icons/arrow-down-01-stroke-rounded.svg"),
-        "arrow-right-01" => include_bytes!("../assets/icons/arrow-right-01-stroke-rounded.svg"),
-        "arrow-up-01" => include_bytes!("../assets/icons/arrow-up-01-stroke-rounded.svg"),
-        "arrow-up-02" => include_bytes!("../assets/icons/arrow-up-02-stroke-rounded.svg"),
+        "arrow-down-01" => include_bytes!("../assets/icons/arrow-down-01-angular.svg"),
+        "arrow-right-01" => include_bytes!("../assets/icons/arrow-right-01-angular.svg"),
+        "arrow-up-01" => include_bytes!("../assets/icons/arrow-up-01-angular.svg"),
+        "arrow-up-02" => include_bytes!("../assets/icons/arrow-up-02-angular.svg"),
         "stop" => include_bytes!("../assets/icons/stop-stroke-rounded.svg"),
         "more-horizontal" => include_bytes!("../assets/icons/more-horizontal-stroke-rounded.svg"),
         "database-01" => include_bytes!("../assets/icons/database-01-stroke-rounded.svg"),
@@ -113,7 +113,7 @@ mod tests {
             "computer",
             "file-02",
         ] {
-            for size in [18, 20, 22, 25, 28, 33, 44] {
+            for size in [14, 16, 18, 20, 22, 25, 28, 33, 44] {
                 let img = rasterize(source(name).unwrap(), size).unwrap();
                 assert_eq!(img.size, [size as usize; 2]);
                 assert!(
