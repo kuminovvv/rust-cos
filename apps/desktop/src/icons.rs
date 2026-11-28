@@ -24,6 +24,9 @@ fn source(name: &str) -> Option<&'static [u8]> {
         "database-01" => include_bytes!("../assets/icons/database-01-stroke-rounded.svg"),
         "computer" => include_bytes!("../assets/icons/computer-stroke-rounded.svg"),
         "file-02" => include_bytes!("../assets/icons/file-02-stroke-rounded.svg"),
+        "minus-sign" => include_bytes!("../assets/icons/minus-sign-stroke-rounded.svg"),
+        "square" => include_bytes!("../assets/icons/square-stroke-rounded.svg"),
+        "cancel-01" => include_bytes!("../assets/icons/cancel-01-stroke-rounded.svg"),
         _ => return None,
     })
 }
@@ -112,6 +115,9 @@ mod tests {
             "database-01",
             "computer",
             "file-02",
+            "minus-sign",
+            "square",
+            "cancel-01",
         ] {
             for size in [14, 16, 18, 20, 22, 25, 28, 33, 44] {
                 let img = rasterize(source(name).unwrap(), size).unwrap();

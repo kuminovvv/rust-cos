@@ -11,6 +11,8 @@ mod ui;
 fn main() -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_decorations(false)
+            .with_resizable(true)
             .with_inner_size([1280.0, 760.0])
             .with_min_inner_size([760.0, 520.0]),
         centered: true,

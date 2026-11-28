@@ -25,4 +25,6 @@ Compact icon refinement: PASS — 6 offline tests, including rasterization at 14
 
 Rounded main workspace: PASS — formatting, Clippy, six offline tests, release build, matching installed executable SHA-256. Inspected installed normal-window dark and light themes and maximized dark theme. Main workspace corners, full-height sidebar, vertical rail separator and bottom composer verified visually. Existing history preserved. Live provider and physical multi-DPI tests not repeated.
 
+Unified title bar: PASS — formatting, Clippy, six offline tests, release build, installed executable SHA-256 verification. Visually checked dark and light themes; maximize, restore, double-click maximize, title-bar drag (window origin changed), right-edge resize (1280 to 1195 points), View menu and theme action, minimize, activate, close, and relaunch verified on Windows. Windows Snap Layout hover is not implemented; other resize edges and multi-DPI scenarios were not individually tested. Live provider test not repeated.
+
 Remaining: visual design acceptance, GPUI comparison, ordinary ChatGPT integration, full feature parity, security and installer acceptance. No stage is marked accepted.

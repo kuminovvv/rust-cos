@@ -258,6 +258,65 @@ fn project_name(path: &str) -> String {
         .to_owned()
 }
 
+fn window_button(ui: &mut Ui, rect: Rect, name: &str, label: &str, close: bool) -> bool {
+    let p = Palette::new(ui.visuals().dark_mode);
+    let response = ui.interact(
+        rect,
+        ui.id().with(("window_button", name)),
+        egui::Sense::click(),
+    );
+    if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(rect, 0.0, if close { rgb(196, 43, 28) } else { p.hover });
+    }
+    let color = if close && (response.hovered() || response.has_focus()) {
+        Color32::WHITE
+    } else {
+        p.icon
+    };
+    super::icons::paint(
+        ui,
+        name,
+        Rect::from_center_size(rect.center(), Vec2::splat(14.0)),
+        color,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.on_hover_text(label).clicked()
+}
+
+fn window_resize(ctx: &Context) {
+    use egui::{CursorIcon, ResizeDirection};
+    if ctx.input(|i| {
+        i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)
+    }) {
+        return;
+    }
+    let r = ctx.screen_rect();
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let edge = 5.0;
+    let left = pos.x <= r.left() + edge;
+    let right = pos.x >= r.right() - edge;
+    let top = pos.y <= r.top() + edge;
+    let bottom = pos.y >= r.bottom() - edge;
+    let (direction, cursor) = match (left, right, top, bottom) {
+        (true, _, true, _) => (ResizeDirection::NorthWest, CursorIcon::ResizeNwSe),
+        (_, true, true, _) => (ResizeDirection::NorthEast, CursorIcon::ResizeNeSw),
+        (true, _, _, true) => (ResizeDirection::SouthWest, CursorIcon::ResizeNeSw),
+        (_, true, _, true) => (ResizeDirection::SouthEast, CursorIcon::ResizeNwSe),
+        (true, _, _, _) => (ResizeDirection::West, CursorIcon::ResizeHorizontal),
+        (_, true, _, _) => (ResizeDirection::East, CursorIcon::ResizeHorizontal),
+        (_, _, true, _) => (ResizeDirection::North, CursorIcon::ResizeVertical),
+        (_, _, _, true) => (ResizeDirection::South, CursorIcon::ResizeVertical),
+        _ => return,
+    };
+    ctx.set_cursor_icon(cursor);
+    if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+    }
+}
+
 impl App {
     fn toggle_theme(&mut self, ctx: &Context) {
         self.dark = !self.dark;
@@ -272,57 +331,111 @@ impl App {
             .frame(
                 Frame::new()
                     .fill(p.sidebar)
-                    .inner_margin(egui::Margin::symmetric(8, 0)),
+                    .inner_margin(egui::Margin::ZERO),
             )
             .show(ctx, |ui| {
-                egui::menu::bar(ui, |ui| {
-                    if icon(ui, "sidebar-left", "Показать или скрыть историю").clicked()
-                    {
-                        self.sidebar = !self.sidebar
-                    }
-                    ui.menu_button("Файл", |ui| {
-                        if ui.button("Новый чат").clicked() {
-                            self.new_chat();
-                            ui.close_menu();
-                        }
-                        if ui.button("Настройки / импорт").clicked() {
-                            self.settings = true;
-                            ui.close_menu();
-                        }
-                        if ui.button("Выход").clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    });
-                    ui.menu_button("Вид", |ui| {
-                        if ui.button("История").clicked() {
-                            self.sidebar = !self.sidebar;
-                            ui.close_menu();
-                        }
-                        if ui.button("Панель сведений").clicked() {
-                            self.inspector = !self.inspector;
-                            ui.close_menu();
-                        }
-                        if ui
-                            .button(if self.dark {
-                                "Светлая тема"
-                            } else {
-                                "Тёмная тема"
-                            })
-                            .clicked()
+                let bounds = ui.max_rect();
+                let buttons = 44.0;
+                let control_left = bounds.right() - buttons * 3.0;
+                let menu_rect = Rect::from_min_max(
+                    egui::pos2(bounds.left() + 8.0, bounds.top()),
+                    egui::pos2(control_left, bounds.bottom()),
+                );
+                let left_end = region(ui, menu_rect, |ui| {
+                    egui::menu::bar(ui, |ui| {
+                        if icon(ui, "sidebar-left", "Показать или скрыть историю").clicked()
                         {
-                            self.toggle_theme(ctx);
-                            ui.close_menu();
+                            self.sidebar = !self.sidebar
                         }
-                    });
-                    ui.menu_button("Справка", |ui| {
-                        if ui.button("О проекте на GitHub").clicked() {
-                            ctx.open_url(egui::OpenUrl::new_tab(
-                                "https://github.com/kuminovvv/rust-cos",
-                            ));
-                            ui.close_menu();
-                        }
-                    });
+                        ui.menu_button("Файл", |ui| {
+                            if ui.button("Новый чат").clicked() {
+                                self.new_chat();
+                                ui.close_menu();
+                            }
+                            if ui.button("Настройки / импорт").clicked() {
+                                self.settings = true;
+                                ui.close_menu();
+                            }
+                            if ui.button("Выход").clicked() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                        });
+                        ui.menu_button("Вид", |ui| {
+                            if ui.button("История").clicked() {
+                                self.sidebar = !self.sidebar;
+                                ui.close_menu();
+                            }
+                            if ui.button("Панель сведений").clicked() {
+                                self.inspector = !self.inspector;
+                                ui.close_menu();
+                            }
+                            if ui
+                                .button(if self.dark {
+                                    "Светлая тема"
+                                } else {
+                                    "Тёмная тема"
+                                })
+                                .clicked()
+                            {
+                                self.toggle_theme(ctx);
+                                ui.close_menu();
+                            }
+                        });
+                        ui.menu_button("Справка", |ui| {
+                            if ui.button("О проекте на GitHub").clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab(
+                                    "https://github.com/kuminovvv/rust-cos",
+                                ));
+                                ui.close_menu();
+                            }
+                        });
+                        ui.cursor().left()
+                    })
+                    .inner
                 });
+                let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                let drag_rect = Rect::from_min_max(
+                    egui::pos2(left_end.min(control_left), bounds.top() + 5.0),
+                    egui::pos2(control_left, bounds.bottom()),
+                );
+                let drag = ui.interact(
+                    drag_rect,
+                    ui.id().with("title_drag"),
+                    egui::Sense::click_and_drag(),
+                );
+                if drag.double_clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                } else if drag.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                for (index, (name, label, command)) in [
+                    (
+                        "minus-sign",
+                        "Свернуть",
+                        egui::ViewportCommand::Minimized(true),
+                    ),
+                    (
+                        if maximized { "copy-01" } else { "square" },
+                        if maximized {
+                            "Восстановить"
+                        } else {
+                            "Развернуть"
+                        },
+                        egui::ViewportCommand::Maximized(!maximized),
+                    ),
+                    ("cancel-01", "Закрыть", egui::ViewportCommand::Close),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let rect = Rect::from_min_size(
+                        egui::pos2(control_left + index as f32 * buttons, bounds.top()),
+                        Vec2::new(buttons, 32.0),
+                    );
+                    if window_button(ui, rect, name, label, index == 2) {
+                        ctx.send_viewport_cmd(command);
+                    }
+                }
             });
 
         egui::SidePanel::left("navigation_rail")
@@ -868,5 +981,6 @@ impl App {
                     });
                 }
             });
+        window_resize(ctx);
     }
 }
