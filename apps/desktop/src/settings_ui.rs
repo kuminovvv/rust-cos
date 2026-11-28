@@ -5,14 +5,16 @@ use eframe::egui::{self, Align, Button, Frame, Layout, RichText, ScrollArea, Tex
 pub(super) enum Page {
     General,
     Connections,
+    Mcp,
     Workspace,
     Data,
 }
 
 impl Page {
-    const ALL: [(Self, &'static str, &'static str); 4] = [
+    const ALL: [(Self, &'static str, &'static str); 5] = [
         (Self::General, "Общие", "settings-01"),
         (Self::Connections, "Подключения", "computer"),
+        (Self::Mcp, "MCP и инструменты", "file-02"),
         (Self::Workspace, "Рабочая папка", "folder-01"),
         (Self::Data, "Данные и история", "database-01"),
     ];
@@ -20,6 +22,7 @@ impl Page {
         match self {
             Self::General => ("Общие", "Внешний вид и навигация приложения"),
             Self::Connections => ("Подключения", "Выберите, как Rust CoS работает с моделями"),
+            Self::Mcp => ("MCP и инструменты", "Подключение внешних инструментов"),
             Self::Workspace => ("Рабочая папка", "Папки проектов и права агента"),
             Self::Data => ("Данные и история", "Локальное хранение и импорт диалогов"),
         }
@@ -133,6 +136,7 @@ impl App {
                                         ctx.open_url(egui::OpenUrl::new_tab("https://chatgpt.com/"));
                                     }
                                 }
+                                Page::Mcp => self.mcp.show(ui, &self.store, self.active.is_some()),
                                 Page::Workspace => {
                                     group(ui, |ui| {
                                         ui.label(ui::section_title("Папка для новых чатов"));

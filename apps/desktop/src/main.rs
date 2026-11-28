@@ -15,6 +15,7 @@ use std::{
 mod attachment_ui;
 mod design;
 mod icons;
+mod mcp_ui;
 mod plan_ui;
 mod settings_ui;
 mod stream_ui;
@@ -66,6 +67,7 @@ struct App {
     settings: bool,
     settings_page: settings_ui::Page,
     settings_notice: Option<Result<String, String>>,
+    mcp: mcp_ui::McpUi,
     allow_write: bool,
     error: Option<String>,
     confirm_delete: bool,
@@ -146,6 +148,7 @@ impl ProjectPicker {
 
 impl App {
     fn new(store: Store, workspace: PathBuf) -> Self {
+        let mcp = mcp_ui::McpUi::new(&store);
         let plan = plan_ui::PlanUi::new(
             &workspace
                 .parent()
@@ -197,6 +200,7 @@ impl App {
             settings: false,
             settings_page: settings_ui::Page::General,
             settings_notice: None,
+            mcp,
             allow_write: false,
             error: None,
             confirm_delete: false,
@@ -723,17 +727,19 @@ impl eframe::App for App {
         self.poll_models();
         self.plan.poll(&self.store);
         self.stream.poll(ctx);
-        if (self.active.is_some() || self.stream.busy())
+        self.mcp.poll();
+        if (self.active.is_some() || self.stream.busy() || self.mcp.busy())
             && ctx.input(|i| i.viewport().close_requested())
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = true;
             self.stream.cancel();
+            self.mcp.cancel();
             if let Some((_, run)) = &self.active {
                 run.cancel.store(true, Ordering::Relaxed);
             }
         }
-        if self.closing && self.active.is_none() && !self.stream.busy() {
+        if self.closing && self.active.is_none() && !self.stream.busy() && !self.mcp.busy() {
             self.persist_preferences();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -742,6 +748,7 @@ impl eframe::App for App {
             || self.model_request.is_some()
             || self.plan.busy()
             || self.stream.busy()
+            || self.mcp.busy()
         {
             ctx.request_repaint_after(Duration::from_millis(80));
         }

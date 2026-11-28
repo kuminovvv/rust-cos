@@ -36,4 +36,6 @@ Accepted: 0% (0/15). In development: 00 Audit; preliminary native prototype and 
 
 - Settings redesigned as four focused pages with stable sidebar navigation, separate provider actions, appearance controls, workspace permissions and import feedback. Installed and visually checked; no change to provider authorization or history schema.
 
-Next: user authorization and live smoke tests for both new providers; browser-chat parity remains unresolved. MCP, additional attachment formats, sync, rich Markdown, cancellation and architecture acceptance remain open. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
+- Local MCP client v1: dedicated settings page, explicit trusted executable launch, JSON-RPC handshake, paginated tool discovery, manual invocation, returned JSON, cancellation and bounded IO. Installed; 20 offline tests and separate real stdio fixture test passed; GUI added a synthetic server, fetched two tools, executed marker and removed the fixture. Agents cannot yet invoke these tools.
+
+Next: scoped agent MCP integration, user authorization and live smoke tests for both new providers; browser-chat parity remains unresolved. Remote MCP, additional attachment formats, sync, rich Markdown, cancellation and architecture acceptance remain open. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.

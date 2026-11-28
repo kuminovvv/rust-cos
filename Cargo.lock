@@ -3084,6 +3084,7 @@ dependencies = [
  "image",
  "resvg",
  "rust-cos-core",
+ "serde_json",
 ]
 
 [[package]]

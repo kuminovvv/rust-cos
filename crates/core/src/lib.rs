@@ -4,6 +4,7 @@ use std::path::Path;
 pub mod app_server;
 pub mod attachments;
 pub mod import;
+pub mod mcp;
 pub mod models;
 pub mod provider;
 pub mod subscription;
