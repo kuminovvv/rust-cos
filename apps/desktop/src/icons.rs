@@ -6,7 +6,7 @@ fn source(name: &str) -> Option<&'static [u8]> {
         "home-01" => include_bytes!("../assets/icons/home-01-stroke-rounded.svg"),
         "add-01" => include_bytes!("../assets/icons/add-01-stroke-rounded.svg"),
         "search-01" => include_bytes!("../assets/icons/search-01-stroke-rounded.svg"),
-        "sidebar-left" => include_bytes!("../assets/icons/sidebar-left-stroke-rounded.svg"),
+        "sidebar-left" => include_bytes!("../assets/icons/sidebar-left-compact.svg"),
         "arrow-left-01" => include_bytes!("../assets/icons/arrow-left-01-angular.svg"),
         "menu-01" => include_bytes!("../assets/icons/menu-01-stroke-rounded.svg"),
         "copy-01" => include_bytes!("../assets/icons/copy-01-stroke-rounded.svg"),

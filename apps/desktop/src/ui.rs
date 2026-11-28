@@ -153,6 +153,9 @@ pub fn configure_style(ctx: &Context, dark: bool) {
 }
 
 fn icon(ui: &mut Ui, name: &str, tip: &str) -> egui::Response {
+    sized_icon(ui, name, tip, 18.0)
+}
+fn sized_icon(ui: &mut Ui, name: &str, tip: &str, size: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(32.0), egui::Sense::click());
     let p = Palette::new(ui.visuals().dark_mode);
     if response.hovered() || response.has_focus() {
@@ -161,7 +164,7 @@ fn icon(ui: &mut Ui, name: &str, tip: &str) -> egui::Response {
     super::icons::paint(
         ui,
         name,
-        Rect::from_center_size(rect.center(), Vec2::splat(18.0)),
+        Rect::from_center_size(rect.center(), Vec2::splat(size)),
         if response.hovered() { p.text } else { p.icon },
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
@@ -277,7 +280,7 @@ fn window_button(ui: &mut Ui, rect: Rect, name: &str, label: &str, close: bool) 
     super::icons::paint(
         ui,
         name,
-        Rect::from_center_size(rect.center(), Vec2::splat(14.0)),
+        Rect::from_center_size(rect.center(), Vec2::splat(16.0)),
         color,
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
@@ -343,7 +346,8 @@ impl App {
                 );
                 let left_end = region(ui, menu_rect, |ui| {
                     egui::menu::bar(ui, |ui| {
-                        if icon(ui, "sidebar-left", "Показать или скрыть историю").clicked()
+                        if sized_icon(ui, "sidebar-left", "Показать или скрыть историю", 20.0)
+                            .clicked()
                         {
                             self.sidebar = !self.sidebar
                         }

@@ -27,4 +27,6 @@ Rounded main workspace: PASS — formatting, Clippy, six offline tests, release 
 
 Unified title bar: PASS — formatting, Clippy, six offline tests, release build, installed executable SHA-256 verification. Visually checked dark and light themes; maximize, restore, double-click maximize, title-bar drag (window origin changed), right-edge resize (1280 to 1195 points), View menu and theme action, minimize, activate, close, and relaunch verified on Windows. Windows Snap Layout hover is not implemented; other resize edges and multi-DPI scenarios were not individually tested. Live provider test not repeated.
 
+Title-bar icon refinement: PASS — formatting, Clippy, six offline tests, release build and installed executable hash verification. Dark and light screenshots inspected at the current display scale. History icon simplified and increased from 18 to 20 points in the title bar; window controls from 14 to 16 points. Physical multi-DPI and live provider tests not repeated.
+
 Remaining: visual design acceptance, GPUI comparison, ordinary ChatGPT integration, full feature parity, security and installer acceptance. No stage is marked accepted.
