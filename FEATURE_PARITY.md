@@ -16,3 +16,4 @@ MIT license, third-party notices apply to reused components. No upstream source 
 | Notifications, skills, plugins, pets, localization | README | inventory pending |
 | Local control API | docs/setup.md | planned |
 | Official Codex agent provider | separate official CLI, not original CoS | live read-only project access and same-thread resume verified; real UTF-8 text and PNG attachment request passed; explicit model/effort request passed; streaming pending |
+| Ordinary ChatGPT browser provider | upstream browser companion and MCP architecture | explicitly requested; not implemented; supported integration and account eligibility unresolved; do not confuse with Codex or separate API billing |

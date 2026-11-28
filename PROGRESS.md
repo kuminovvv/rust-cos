@@ -24,4 +24,6 @@ Accepted: 0% (0/15). In development: 00 Audit; preliminary native prototype and 
 
 - Codex model and reasoning controls: on-demand catalog via official app-server stdio model/list, supported efforts and image compatibility, automatic provider default, explicit CLI flags, saved preferences and validation after restart. Ten offline tests and the live catalog check passed; installed GUI selected GPT-6-Luna/low and a real test request succeeded. Selection and response survived restart.
 
-Next: attachment previews and restoring saved files in the UI, additional formats, genuine streaming, MCP and sync; verify rich Markdown and cancellation, complete provider and UI architecture acceptance and parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
+- User clarified that ordinary browser ChatGPT models, through the account subscription rather than separately billed API calls, are an essential parity requirement. Reviewed official integration options and upstream architecture; requirement recorded in DECISIONS.md and FEATURE_PARITY.md. No new browser provider or runtime feature is claimed.
+
+Next: resolve the distinct browser provider through supported integration; attachment previews and restoring saved files in the UI, additional formats, genuine streaming, MCP and sync; verify rich Markdown and cancellation, complete provider and UI architecture acceptance and parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
