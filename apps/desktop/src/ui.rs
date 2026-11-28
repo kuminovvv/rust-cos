@@ -352,8 +352,13 @@ impl App {
                             self.sidebar = !self.sidebar
                         }
                         ui.menu_button("Файл", |ui| {
-                            if ui.button("Новый чат").clicked() {
+                            if ui.button("Новый чат Codex").clicked() {
                                 self.new_chat();
+                                ui.close_menu();
+                            }
+                            if ui.button("Новый чат ChatGPT · Подписка").clicked()
+                            {
+                                self.plan.open_for(None, self.active.is_some());
                                 ui.close_menu();
                             }
                             if ui.button("Настройки / импорт").clicked() {
@@ -774,6 +779,10 @@ impl App {
                 let width = (chat_area.width() - 40.0).clamp(300.0, 704.0);
                 let left = chat_area.center().x - width / 2.0;
                 let archive = self.current.as_ref().is_some_and(|c| c.archive);
+                let plan_chat = self
+                    .current
+                    .as_ref()
+                    .is_some_and(|c| c.plan_account.is_some());
                 let composer_h = if archive {
                     44.0
                 } else if self.pending_attachments.is_empty() {
@@ -885,10 +894,21 @@ impl App {
                                 .as_ref()
                                 .is_some_and(|(id, _)| Some(*id) == self.selected)
                             {
+                                if !self.streaming.is_empty() {
+                                    ui.add(
+                                        egui::Label::new(&self.streaming).wrap().selectable(true),
+                                    );
+                                }
                                 ui.horizontal(|ui| {
                                     ui.spinner();
                                     ui.label(
-                                        RichText::new("Агент работает").color(p.muted).size(13.0),
+                                        RichText::new(if plan_chat {
+                                            "ChatGPT отвечает"
+                                        } else {
+                                            "Агент работает"
+                                        })
+                                        .color(p.muted)
+                                        .size(13.0),
                                     );
                                 });
                             }
@@ -959,13 +979,18 @@ impl App {
                                     |ui| {
                                         if ui
                                             .add_enabled(
-                                                self.pending_attachments.len()
+                                                !plan_chat && self.pending_attachments.len()
                                                     < rust_cos_core::attachments::MAX_ATTACHMENTS,
                                                 Button::new("Добавить файл или изображение"),
                                             )
                                             .clicked()
                                         {
                                             self.choose_attachment();
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("Новый чат ChatGPT · Подписка").clicked()
+                                        {
+                                            self.plan.open_for(None, self.active.is_some());
                                             ui.close_menu();
                                         }
                                         if ui.button("Рабочая папка и настройки").clicked()
@@ -975,30 +1000,38 @@ impl App {
                                         }
                                     },
                                 );
-                                ui.menu_button(
-                                    RichText::new(if self.allow_write {
-                                        "Запись в папку"
-                                    } else {
-                                        "Только чтение"
-                                    })
-                                    .color(if self.allow_write {
-                                        rgb(229, 139, 83)
-                                    } else {
-                                        p.muted
-                                    })
-                                    .size(12.0),
-                                    |ui| {
-                                        if ui.button("Только чтение").clicked() {
-                                            self.allow_write = false;
-                                            ui.close_menu();
-                                        }
-                                        if ui.button("Разрешить запись в рабочую папку").clicked()
-                                        {
-                                            self.allow_write = true;
-                                            ui.close_menu();
-                                        }
-                                    },
-                                );
+                                if plan_chat {
+                                    ui.label(
+                                        RichText::new("Подписка ChatGPT").color(p.muted).size(12.0),
+                                    );
+                                } else {
+                                    ui.menu_button(
+                                        RichText::new(if self.allow_write {
+                                            "Запись в папку"
+                                        } else {
+                                            "Только чтение"
+                                        })
+                                        .color(if self.allow_write {
+                                            rgb(229, 139, 83)
+                                        } else {
+                                            p.muted
+                                        })
+                                        .size(12.0),
+                                        |ui| {
+                                            if ui.button("Только чтение").clicked() {
+                                                self.allow_write = false;
+                                                ui.close_menu();
+                                            }
+                                            if ui
+                                                .button("Разрешить запись в рабочую папку")
+                                                .clicked()
+                                            {
+                                                self.allow_write = true;
+                                                ui.close_menu();
+                                            }
+                                        },
+                                    );
+                                }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if let Some((_, run)) = &self.active {
                                         if ui
@@ -1117,6 +1150,8 @@ impl App {
                                     if archive { "file-02" } else { "computer" },
                                     if archive {
                                         "Локальный архив ChatGPT"
+                                    } else if plan_chat {
+                                        "ChatGPT · Подписка"
                                     } else {
                                         "Codex CLI"
                                     },

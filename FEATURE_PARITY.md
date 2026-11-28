@@ -17,3 +17,4 @@ MIT license, third-party notices apply to reused components. No upstream source 
 | Local control API | docs/setup.md | planned |
 | Official Codex agent provider | separate official CLI, not original CoS | live read-only project access and same-thread resume verified; real UTF-8 text and PNG attachment request passed; explicit model/effort request passed; streaming pending |
 | Ordinary ChatGPT browser provider | upstream browser companion and MCP architecture | explicitly requested; not implemented; supported integration and account eligibility unresolved; do not confuse with Codex or separate API billing |
+| ChatGPT plan provider | official Sign in with ChatGPT open-source integration | separate OAuth, account catalog, text streaming and local account-bound history implemented; offline tests and installed entry point verified; live consent/inference pending |

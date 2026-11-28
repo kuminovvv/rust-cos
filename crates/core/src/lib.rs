@@ -5,6 +5,7 @@ pub mod attachments;
 pub mod import;
 pub mod models;
 pub mod provider;
+pub mod subscription;
 
 #[derive(Debug, Clone)]
 pub struct Chat {
@@ -13,6 +14,7 @@ pub struct Chat {
     pub workspace: String,
     pub thread: Option<String>,
     pub archive: bool,
+    pub plan_account: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -52,7 +54,10 @@ impl Store {
                 id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
                 name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('text','png','jpeg')), data BLOB NOT NULL);
              CREATE INDEX IF NOT EXISTS attachments_message ON attachments(message_id,id);
-             PRAGMA user_version=3;"
+             CREATE TABLE IF NOT EXISTS plan_chats(
+                chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                account_id TEXT NOT NULL);
+             PRAGMA user_version=4;"
         )?;
         Ok(Self(conn))
     }
@@ -64,6 +69,24 @@ impl Store {
             [workspace],
         )?;
         Ok(self.0.last_insert_rowid())
+    }
+
+    pub fn new_plan_chat(&mut self, account_id: &str) -> SqlResult<i64> {
+        if account_id.trim().is_empty() {
+            return Err(rusqlite::Error::InvalidParameterName("account_id".into()));
+        }
+        let tx = self.0.transaction()?;
+        tx.execute(
+            "INSERT INTO chats(title,workspace) VALUES('Новый чат','')",
+            [],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO plan_chats(chat_id,account_id) VALUES(?1,?2)",
+            params![id, account_id],
+        )?;
+        tx.commit()?;
+        Ok(id)
     }
 
     pub fn add_project(&self, path: &str) -> SqlResult<()> {
@@ -137,7 +160,7 @@ impl Store {
                 .replace('_', "\\_")
         );
         let mut statement = self.0.prepare(
-            "SELECT id,title,workspace,thread,EXISTS(SELECT 1 FROM archive_imports a WHERE a.chat_id=chats.id) FROM chats
+            "SELECT id,title,workspace,thread,EXISTS(SELECT 1 FROM archive_imports a WHERE a.chat_id=chats.id),(SELECT account_id FROM plan_chats p WHERE p.chat_id=chats.id) FROM chats
              WHERE ?1='' OR title LIKE ?2 ESCAPE '\\' OR id IN
              (SELECT chat_id FROM messages WHERE content LIKE ?2 ESCAPE '\\')
              ORDER BY updated DESC,id DESC",
@@ -149,6 +172,7 @@ impl Store {
                 workspace: r.get(2)?,
                 thread: r.get(3)?,
                 archive: r.get(4)?,
+                plan_account: r.get(5)?,
             })
         })?;
         rows.collect()
@@ -291,6 +315,57 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plan_chat_account_binding_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite");
+        let mut store = Store::open(&path).unwrap();
+        let codex = store.new_chat("project").unwrap();
+        let first = store.new_plan_chat("oaiapp_test_a").unwrap();
+        let second = store.new_plan_chat("oaiapp_test_b").unwrap();
+        store.add_message(first, "user", "private A").unwrap();
+        store.add_message(second, "user", "private B").unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        let chats = store.chats("").unwrap();
+        assert!(chats
+            .iter()
+            .find(|c| c.id == codex)
+            .unwrap()
+            .plan_account
+            .is_none());
+        assert_eq!(
+            chats
+                .iter()
+                .find(|c| c.id == first)
+                .unwrap()
+                .plan_account
+                .as_deref(),
+            Some("oaiapp_test_a")
+        );
+        assert_eq!(
+            chats
+                .iter()
+                .find(|c| c.id == second)
+                .unwrap()
+                .plan_account
+                .as_deref(),
+            Some("oaiapp_test_b")
+        );
+        assert_eq!(store.messages(first).unwrap()[0].content, "private A");
+        assert_eq!(store.messages(second).unwrap()[0].content, "private B");
+        assert_eq!(store.projects().unwrap(), vec!["project"]);
+        store.delete_chat(first).unwrap();
+        let count: i64 = store
+            .0
+            .query_row(
+                "SELECT count(*) FROM plan_chats WHERE chat_id=?1",
+                [first],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
     #[test]
     fn attachment_snapshot_persists_and_cascades() {
         let dir = tempfile::tempdir().unwrap();

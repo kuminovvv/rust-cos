@@ -18,6 +18,7 @@ use std::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Thread(String),
+    Delta(String),
     Answer(String),
     Activity(String),
     Error(String),

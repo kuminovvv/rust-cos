@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 mod icons;
+mod plan_ui;
 mod ui;
 
 fn main() -> eframe::Result<()> {
@@ -79,6 +80,8 @@ struct App {
     model_request: Option<mpsc::Receiver<Result<Vec<Model>, String>>>,
     model_error: Option<String>,
     model_picker: bool,
+    plan: plan_ui::PlanUi,
+    streaming: String,
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +138,12 @@ impl ProjectPicker {
 
 impl App {
     fn new(store: Store, workspace: PathBuf) -> Self {
+        let plan = plan_ui::PlanUi::new(
+            &workspace
+                .parent()
+                .unwrap_or(&workspace)
+                .join("subscription"),
+        );
         let dark = store.setting("theme").ok().flatten().as_deref() != Some("light");
         let sidebar = store.setting("sidebar").ok().flatten().as_deref() != Some("0");
         let inspector = store.setting("inspector").ok().flatten().as_deref() != Some("0");
@@ -192,6 +201,8 @@ impl App {
             model_request: None,
             model_error: None,
             model_picker: false,
+            plan,
+            streaming: String::new(),
         };
         s.reload();
         if let Some(id) = s.chats.first().map(|c| c.id) {
@@ -249,6 +260,21 @@ impl App {
         }
     }
 
+    fn new_plan_chat(&mut self, account: &str) {
+        if self.active.is_some() || self.plan.connection(account).is_none() {
+            return;
+        }
+        match self.store.new_plan_chat(account) {
+            Ok(id) => {
+                self.search.clear();
+                self.reload();
+                self.select(id);
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
     fn choose_project(&mut self, start_chat: bool) {
         self.project_picker = Some(ProjectPicker::new(
             self.workspace.clone(),
@@ -257,6 +283,14 @@ impl App {
     }
 
     fn choose_attachment(&mut self) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|c| c.plan_account.is_some())
+        {
+            self.error = Some("Вложения через подписку пока не поддерживаются.".into());
+            return;
+        }
         let path = self
             .current
             .as_ref()
@@ -372,6 +406,14 @@ impl App {
         }
     }
     fn open_models(&mut self) {
+        if let Some(account) = self
+            .current
+            .as_ref()
+            .and_then(|c| c.plan_account.as_deref())
+        {
+            self.plan.open_for(Some(account), self.active.is_some());
+            return;
+        }
         self.model_picker = true;
         if self.models.is_empty() && self.model_error.is_none() {
             self.refresh_models();
@@ -393,6 +435,13 @@ impl App {
         self.error = None;
     }
     fn model_label(&self) -> String {
+        if let Some(account) = self
+            .current
+            .as_ref()
+            .and_then(|c| c.plan_account.as_deref())
+        {
+            return self.plan.label(account);
+        }
         match &self.provider_options.model {
             Some(id) => {
                 let name = self
@@ -441,6 +490,10 @@ impl App {
             self.error = Some("Импортированные чаты доступны только для чтения.".into());
             return;
         }
+        if let Some(account) = chat.plan_account {
+            self.send_plan(id, account, prompt);
+            return;
+        }
         if !PathBuf::from(&chat.workspace).is_dir() {
             self.error = Some(
                 "Рабочая папка этого чата недоступна. Создайте чат в существующей папке.".into(),
@@ -468,6 +521,7 @@ impl App {
         self.reload();
         self.select(id);
         self.status = "Агент работает…".into();
+        self.streaming.clear();
         self.active = Some((
             id,
             provider::start_configured(
@@ -480,15 +534,61 @@ impl App {
             ),
         ));
     }
+    fn send_plan(&mut self, id: i64, account: String, prompt: String) {
+        if self.plan.busy() {
+            self.error = Some("Дождитесь завершения подключения ChatGPT.".into());
+            return;
+        }
+        if !self.pending_attachments.is_empty() {
+            self.error = Some("Вложения через подписку пока не поддерживаются.".into());
+            return;
+        }
+        let Some((client, model)) = self.plan.connection(&account) else {
+            self.error = Some("Подключите исходный аккаунт этого чата и выберите модель.".into());
+            self.plan.open_for(Some(&account), false);
+            return;
+        };
+        let mut input = match self.store.messages(id) {
+            Ok(messages) => messages
+                .into_iter()
+                .filter(|m| m.role == "user" || m.role == "assistant")
+                .map(|m| (m.role, m.content))
+                .collect::<Vec<_>>(),
+            Err(e) => {
+                self.error = Some(e.to_string());
+                return;
+            }
+        };
+        input.push(("user".into(), prompt.clone()));
+        if let Err(e) = self.store.add_message(id, "user", &prompt) {
+            self.error = Some(e.to_string());
+            return;
+        }
+        self.error = None;
+        self.prompt.clear();
+        self.streaming.clear();
+        self.reload();
+        self.select(id);
+        self.status = "ChatGPT отвечает…".into();
+        self.active = Some((id, client.start(account, model, input)));
+    }
     fn poll(&mut self) {
         let mut events = Vec::new();
         if let Some((id, run)) = &self.active {
             events.extend(run.rx.try_iter().map(|e| (*id, e)))
         }
         for (id, event) in events {
+            if let Event::Delta(delta) = &event {
+                self.streaming.push_str(delta);
+                continue;
+            }
             let result = match event {
                 Event::Thread(t) => self.store.set_thread(id, &t),
-                Event::Answer(a) => self.store.add_message(id, "assistant", &a),
+                Event::Delta(_) => unreachable!(),
+                Event::Answer(a) => {
+                    self.streaming.clear();
+                    self.store.add_message(id, "assistant", &a)
+                }
                 Event::Activity(a) => {
                     self.status = a;
                     Ok(())
@@ -499,6 +599,7 @@ impl App {
                 }
                 Event::Finished(ok) => {
                     self.active = None;
+                    self.streaming.clear();
                     if ok {
                         self.error = None;
                     }
@@ -538,6 +639,7 @@ impl eframe::App for App {
         }
         self.poll();
         self.poll_models();
+        self.plan.poll(&self.store);
         if self.active.is_some() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = true;
@@ -550,10 +652,13 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if self.active.is_some() || self.model_request.is_some() {
+        if self.active.is_some() || self.model_request.is_some() || self.plan.busy() {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
         self.render_workspace(ctx);
+        if let Some(account) = self.plan.show(ctx, &self.store, self.active.is_some()) {
+            self.new_plan_chat(&account);
+        }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::N)) {
             self.new_chat();
         }
@@ -571,7 +676,8 @@ impl eframe::App for App {
                 ui.checkbox(&mut self.allow_write,"Разрешить Codex запись в рабочую папку");
                 ui.separator();
                 ui.heading("Подключение");
-                ui.label("Используется установленный официальный Codex CLI. Вход выполняется через codex login. Это агент, не обычный чат ChatGPT.");
+                ui.label("Codex CLI — агент разработки. ChatGPT через подписку — отдельное подключение.");
+                if ui.button("ChatGPT · Подписка").clicked(){self.plan.open_for(None, self.active.is_some());}
                 if ui.button(self.model_label()).clicked(){self.open_models();}
                 if ui.button("Открыть ChatGPT в браузере").clicked(){ctx.open_url(egui::OpenUrl::new_tab("https://chatgpt.com/"))}
                 ui.label("Локальная история: %LOCALAPPDATA%/RustCoS/history.sqlite");
@@ -595,6 +701,7 @@ impl eframe::App for App {
             let mut options = self.provider_options.clone();
             egui::Window::new("Модель Codex").open(&mut open).collapsible(false).default_width(420.0).show(ctx, |ui| {
                 ui.label("Каталог официального Codex. Доступность при отправке проверяет провайдер.");
+                if ui.button("ChatGPT · Подписка (новый чат)").clicked() { self.plan.open_for(None, self.active.is_some()); }
                 ui.horizontal(|ui| {
                     if ui.add_enabled(self.model_request.is_none() && self.active.is_none(), egui::Button::new("Обновить список")).clicked() { self.refresh_models(); }
                     if self.model_request.is_some() { ui.spinner(); ui.label("Загрузка моделей…"); }
