@@ -1,32 +1,33 @@
-//! Locally bundled MIT-licensed Hugeicons SVGs; rasterized at the actual display pixel size.
+//! Locally bundled MIT-licensed OpenAI Apps SDK UI SVGs, rasterized at display pixel size.
 use eframe::egui::{self, Color32, Context, Rect, TextureHandle, Ui, Vec2};
 
 fn source(name: &str) -> Option<&'static [u8]> {
     Some(match name {
-        "home-01" => include_bytes!("../assets/icons/home-01-stroke-rounded.svg"),
-        "add-01" => include_bytes!("../assets/icons/add-01-stroke-rounded.svg"),
-        "search-01" => include_bytes!("../assets/icons/search-01-stroke-rounded.svg"),
-        "sidebar-left" => include_bytes!("../assets/icons/sidebar-left-compact.svg"),
-        "arrow-left-01" => include_bytes!("../assets/icons/arrow-left-01-angular.svg"),
-        "menu-01" => include_bytes!("../assets/icons/menu-01-stroke-rounded.svg"),
-        "copy-01" => include_bytes!("../assets/icons/copy-01-stroke-rounded.svg"),
-        "settings-01" => include_bytes!("../assets/icons/settings-01-stroke-rounded.svg"),
-        "sun-01" => include_bytes!("../assets/icons/sun-01-stroke-rounded.svg"),
-        "moon-01" => include_bytes!("../assets/icons/moon-01-stroke-rounded.svg"),
-        "edit-02" => include_bytes!("../assets/icons/edit-02-stroke-rounded.svg"),
-        "folder-01" => include_bytes!("../assets/icons/folder-01-stroke-rounded.svg"),
-        "arrow-down-01" => include_bytes!("../assets/icons/arrow-down-01-angular.svg"),
-        "arrow-right-01" => include_bytes!("../assets/icons/arrow-right-01-angular.svg"),
-        "arrow-up-01" => include_bytes!("../assets/icons/arrow-up-01-angular.svg"),
-        "arrow-up-02" => include_bytes!("../assets/icons/arrow-up-02-angular.svg"),
-        "stop" => include_bytes!("../assets/icons/stop-stroke-rounded.svg"),
-        "more-horizontal" => include_bytes!("../assets/icons/more-horizontal-stroke-rounded.svg"),
-        "database-01" => include_bytes!("../assets/icons/database-01-stroke-rounded.svg"),
-        "computer" => include_bytes!("../assets/icons/computer-stroke-rounded.svg"),
-        "file-02" => include_bytes!("../assets/icons/file-02-stroke-rounded.svg"),
-        "minus-sign" => include_bytes!("../assets/icons/minus-sign-stroke-rounded.svg"),
-        "square" => include_bytes!("../assets/icons/square-stroke-rounded.svg"),
-        "cancel-01" => include_bytes!("../assets/icons/cancel-01-stroke-rounded.svg"),
+        "home-01" => include_bytes!("../assets/openai-icons/Home.svg"),
+        "add-01" => include_bytes!("../assets/openai-icons/Plus.svg"),
+        "search-01" => include_bytes!("../assets/openai-icons/Search.svg"),
+        "sidebar-left" => include_bytes!("../assets/openai-icons/Sidebar.svg"),
+        "sidebar-right" => include_bytes!("../assets/openai-icons/SidebarRight.svg"),
+        "arrow-left-01" => include_bytes!("../assets/openai-icons/ChevronLeft.svg"),
+        "menu-01" => include_bytes!("../assets/openai-icons/Menu.svg"),
+        "copy-01" => include_bytes!("../assets/openai-icons/Copy.svg"),
+        "settings-01" => include_bytes!("../assets/openai-icons/Settings.svg"),
+        "sun-01" => include_bytes!("../assets/openai-icons/Sun.svg"),
+        "moon-01" => include_bytes!("../assets/openai-icons/Moon.svg"),
+        "edit-02" => include_bytes!("../assets/openai-icons/ComposeEditSquare.svg"),
+        "folder-01" => include_bytes!("../assets/openai-icons/Folder.svg"),
+        "arrow-down-01" => include_bytes!("../assets/openai-icons/ChevronDown.svg"),
+        "arrow-right-01" => include_bytes!("../assets/openai-icons/ChevronRight.svg"),
+        "arrow-up-01" => include_bytes!("../assets/openai-icons/ArrowUp.svg"),
+        "arrow-up-02" => include_bytes!("../assets/openai-icons/ArrowUpLg.svg"),
+        "stop" => include_bytes!("../assets/openai-icons/Stop.svg"),
+        "more-horizontal" => include_bytes!("../assets/openai-icons/DotsHorizontalMoreMenu.svg"),
+        "database-01" => include_bytes!("../assets/openai-icons/Storage.svg"),
+        "computer" => include_bytes!("../assets/openai-icons/Desktop.svg"),
+        "file-02" => include_bytes!("../assets/openai-icons/File.svg"),
+        "minus-sign" => include_bytes!("../assets/openai-icons/Minus.svg"),
+        "square" => include_bytes!("../assets/openai-icons/SquareCheckboxUnchecked.svg"),
+        "cancel-01" => include_bytes!("../assets/openai-icons/X.svg"),
         _ => return None,
     })
 }
@@ -52,13 +53,13 @@ fn pixel_size(points: f32, ppp: f32) -> u32 {
     (points * ppp).round().clamp(1.0, 256.0) as u32
 }
 fn texture(ctx: &Context, name: &str, pixels: u32) -> Option<TextureHandle> {
-    let id = egui::Id::new(("hugeicons_svg", name, pixels));
+    let id = egui::Id::new(("openai_svg", name, pixels));
     if let Some(handle) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return Some(handle);
     }
     let image = rasterize(source(name)?, pixels)?;
     let handle = ctx.load_texture(
-        format!("hugeicons/{name}/{pixels}px"),
+        format!("openai-icons/{name}/{pixels}px"),
         image,
         egui::TextureOptions::NEAREST,
     );
@@ -85,7 +86,7 @@ pub fn paint(ui: &Ui, name: &str, rect: Rect, color: Color32) {
 pub fn image(ui: &Ui, name: &str, size: f32, color: Color32) -> egui::Image<'static> {
     let ppp = ui.ctx().pixels_per_point();
     let pixels = pixel_size(size, ppp);
-    let handle = texture(ui.ctx(), name, pixels).expect("bundled Hugeicons SVG must render");
+    let handle = texture(ui.ctx(), name, pixels).expect("bundled OpenAI SVG must render");
     egui::Image::new((handle.id(), Vec2::splat(pixels as f32 / ppp))).tint(color)
 }
 #[cfg(test)]
@@ -98,6 +99,7 @@ mod tests {
             "add-01",
             "search-01",
             "sidebar-left",
+            "sidebar-right",
             "arrow-left-01",
             "menu-01",
             "copy-01",

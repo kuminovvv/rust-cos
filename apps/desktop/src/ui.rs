@@ -466,7 +466,7 @@ impl App {
                     }
                     ui.add_space(6.0);
                     ui.separator();
-                    if icon(ui, "sidebar-left", "Панель сведений").clicked() {
+                    if icon(ui, "sidebar-right", "Панель сведений").clicked() {
                         self.inspector = !self.inspector;
                     }
                 });
@@ -683,7 +683,7 @@ impl App {
                             egui::Label::new(RichText::new(&title).size(13.0).strong()).truncate(),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icon(ui, "sidebar-left", "Сведения о чате").clicked() {
+                            if icon(ui, "sidebar-right", "Сведения о чате").clicked() {
                                 self.inspector = !self.inspector;
                             }
                             ui.menu_image_button(

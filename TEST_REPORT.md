@@ -29,4 +29,6 @@ Unified title bar: PASS — formatting, Clippy, six offline tests, release build
 
 Title-bar icon refinement: PASS — formatting, Clippy, six offline tests, release build and installed executable hash verification. Dark and light screenshots inspected at the current display scale. History icon simplified and increased from 18 to 20 points in the title bar; window controls from 14 to 16 points. Physical multi-DPI and live provider tests not repeated.
 
+OpenAI icon migration: PASS — imported 25 public Apps SDK UI icons with MIT license from pinned upstream revision 0f00143c7a639906f1621fe58e1b6be7b5bea46d. Formatting, Clippy with warnings denied, six offline tests (all 25 SVGs at nine raster sizes), release build, installed executable hash verification, and visual inspection of both themes passed. Existing history retained. Live provider and physical multi-DPI tests not repeated.
+
 Remaining: visual design acceptance, GPUI comparison, ordinary ChatGPT integration, full feature parity, security and installer acceptance. No stage is marked accepted.
