@@ -501,6 +501,10 @@ impl App {
                                 self.new_chat();
                                 ui.close_menu();
                             }
+                            if ui.button("Codex Streaming · Beta").clicked() {
+                                self.stream.open(self.active.is_some());
+                                ui.close_menu();
+                            }
                             if ui.button("Новый чат ChatGPT · Подписка").clicked()
                             {
                                 self.plan.open_for(None, self.active.is_some());
@@ -955,6 +959,7 @@ impl App {
                     .current
                     .as_ref()
                     .is_some_and(|c| c.plan_account.is_some());
+                let stream_chat = self.current.as_ref().is_some_and(|c| c.stream_account.is_some());
                 let composer_h = if archive {
                     44.0
                 } else if self.pending_attachments.is_empty() {
@@ -1193,7 +1198,7 @@ impl App {
                                     |ui| {
                                         if ui
                                             .add_enabled(
-                                                !plan_chat && self.pending_attachments.len()
+                                                !plan_chat && !stream_chat && self.pending_attachments.len()
                                                     < rust_cos_core::attachments::MAX_ATTACHMENTS,
                                                 Button::new("Добавить файл или изображение"),
                                             )
@@ -1218,6 +1223,8 @@ impl App {
                                     ui.label(
                                         RichText::new("Подписка ChatGPT").color(p.muted).size(12.0),
                                     );
+                                } else if stream_chat {
+                                    ui.label(RichText::new("Только чтение").color(p.muted).size(12.0));
                                 } else {
                                     ui.menu_button(
                                         RichText::new(if self.allow_write {
@@ -1366,6 +1373,8 @@ impl App {
                                         "Локальный архив ChatGPT"
                                     } else if plan_chat {
                                         "ChatGPT · Подписка"
+                                    } else if stream_chat {
+                                        "Codex App Server · Beta"
                                     } else {
                                         "Codex CLI"
                                     },

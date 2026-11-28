@@ -1,6 +1,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
 use std::path::Path;
 
+pub mod app_server;
 pub mod attachments;
 pub mod import;
 pub mod models;
@@ -15,6 +16,7 @@ pub struct Chat {
     pub thread: Option<String>,
     pub archive: bool,
     pub plan_account: Option<String>,
+    pub stream_account: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,7 +59,10 @@ impl Store {
              CREATE TABLE IF NOT EXISTS plan_chats(
                 chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
                 account_id TEXT NOT NULL);
-             PRAGMA user_version=4;"
+             CREATE TABLE IF NOT EXISTS stream_chats(
+                chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                account_id TEXT NOT NULL);
+             PRAGMA user_version=5;"
         )?;
         Ok(Self(conn))
     }
@@ -93,6 +98,26 @@ impl Store {
         self.0
             .execute("INSERT OR IGNORE INTO projects(path) VALUES(?1)", [path])?;
         Ok(())
+    }
+
+    pub fn new_stream_chat(&mut self, account: &str) -> SqlResult<i64> {
+        if account.len() != 64 || !account.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "stream_account".into(),
+            ));
+        }
+        let tx = self.0.transaction()?;
+        tx.execute(
+            "INSERT INTO chats(title,workspace) VALUES('Новый чат','')",
+            [],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO stream_chats(chat_id,account_id) VALUES(?1,?2)",
+            params![id, account],
+        )?;
+        tx.commit()?;
+        Ok(id)
     }
 
     pub fn projects(&self) -> SqlResult<Vec<String>> {
@@ -160,7 +185,7 @@ impl Store {
                 .replace('_', "\\_")
         );
         let mut statement = self.0.prepare(
-            "SELECT id,title,workspace,thread,EXISTS(SELECT 1 FROM archive_imports a WHERE a.chat_id=chats.id),(SELECT account_id FROM plan_chats p WHERE p.chat_id=chats.id) FROM chats
+            "SELECT id,title,workspace,thread,EXISTS(SELECT 1 FROM archive_imports a WHERE a.chat_id=chats.id),(SELECT account_id FROM plan_chats p WHERE p.chat_id=chats.id),(SELECT account_id FROM stream_chats s WHERE s.chat_id=chats.id) FROM chats
              WHERE ?1='' OR title LIKE ?2 ESCAPE '\\' OR id IN
              (SELECT chat_id FROM messages WHERE content LIKE ?2 ESCAPE '\\')
              ORDER BY updated DESC,id DESC",
@@ -173,6 +198,7 @@ impl Store {
                 thread: r.get(3)?,
                 archive: r.get(4)?,
                 plan_account: r.get(5)?,
+                stream_account: r.get(6)?,
             })
         })?;
         rows.collect()
@@ -326,6 +352,31 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stream_chat_is_distinct_and_persistent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite");
+        let account = "a".repeat(64);
+        let mut store = Store::open(&path).unwrap();
+        let legacy = store.new_chat("project").unwrap();
+        let stream = store.new_stream_chat(&account).unwrap();
+        assert!(store.new_stream_chat("wrong").is_err());
+        store.add_message(stream, "user", "test").unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        let chats = store.chats("").unwrap();
+        let chat = chats.iter().find(|c| c.id == stream).unwrap();
+        assert_eq!(chat.stream_account.as_deref(), Some(account.as_str()));
+        assert!(chat.plan_account.is_none() && chat.workspace.is_empty());
+        assert!(chats
+            .iter()
+            .find(|c| c.id == legacy)
+            .unwrap()
+            .stream_account
+            .is_none());
+        assert_eq!(store.messages(stream).unwrap()[0].content, "test");
+        assert_eq!(store.projects().unwrap(), vec!["project"]);
+    }
     #[test]
     fn plan_chat_account_binding_survives_restart() {
         let dir = tempfile::tempdir().unwrap();

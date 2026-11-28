@@ -16,6 +16,7 @@ mod attachment_ui;
 mod design;
 mod icons;
 mod plan_ui;
+mod stream_ui;
 mod ui;
 
 fn main() -> eframe::Result<()> {
@@ -85,6 +86,7 @@ struct App {
     plan: plan_ui::PlanUi,
     streaming: String,
     attachment_preview: Option<attachment_ui::Preview>,
+    stream: stream_ui::StreamUi,
 }
 
 #[derive(Clone, Copy)]
@@ -147,6 +149,12 @@ impl App {
                 .unwrap_or(&workspace)
                 .join("subscription"),
         );
+        let stream = stream_ui::StreamUi::new(
+            workspace
+                .parent()
+                .unwrap_or(&workspace)
+                .join("codex-stream"),
+        );
         let dark = store.setting("theme").ok().flatten().as_deref() != Some("light");
         let sidebar = store.setting("sidebar").ok().flatten().as_deref() != Some("0");
         let inspector = store.setting("inspector").ok().flatten().as_deref() != Some("0");
@@ -207,6 +215,7 @@ impl App {
             plan,
             streaming: String::new(),
             attachment_preview: None,
+            stream,
         };
         s.reload();
         if let Some(id) = s.chats.first().map(|c| c.id) {
@@ -280,6 +289,21 @@ impl App {
         }
     }
 
+    fn new_stream_chat(&mut self, account: &str) {
+        if self.active.is_some() || self.stream.busy() {
+            return;
+        }
+        match self.store.new_stream_chat(account) {
+            Ok(id) => {
+                self.search.clear();
+                self.reload();
+                self.select(id);
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
     fn choose_project(&mut self, start_chat: bool) {
         self.project_picker = Some(ProjectPicker::new(
             self.workspace.clone(),
@@ -291,9 +315,9 @@ impl App {
         if self
             .current
             .as_ref()
-            .is_some_and(|c| c.plan_account.is_some())
+            .is_some_and(|c| c.plan_account.is_some() || c.stream_account.is_some())
         {
-            self.error = Some("Вложения через подписку пока не поддерживаются.".into());
+            self.error = Some("Вложения в этом режиме пока не поддерживаются.".into());
             return;
         }
         let path = self
@@ -411,6 +435,14 @@ impl App {
         }
     }
     fn open_models(&mut self) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|c| c.stream_account.is_some())
+        {
+            self.stream.open(self.active.is_some());
+            return;
+        }
         if let Some(account) = self
             .current
             .as_ref()
@@ -440,6 +472,13 @@ impl App {
         self.error = None;
     }
     fn model_label(&self) -> String {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|c| c.stream_account.is_some())
+        {
+            return "Codex Streaming · Авто".into();
+        }
         if let Some(account) = self
             .current
             .as_ref()
@@ -497,6 +536,39 @@ impl App {
         }
         if let Some(account) = chat.plan_account {
             self.send_plan(id, account, prompt);
+            return;
+        }
+        if let Some(account) = chat.stream_account {
+            if !self.stream.ready_for(&account) {
+                self.error = Some("Подтвердите подключение исходного аккаунта этого чата.".into());
+                self.stream.open(false);
+                return;
+            }
+            if self.stream.busy() || !self.pending_attachments.is_empty() {
+                self.error = Some(
+                    "Дождитесь подключения; потоковый режим пока поддерживает только текст.".into(),
+                );
+                return;
+            }
+            if let Err(e) = self.store.add_message(id, "user", &prompt) {
+                self.error = Some(e.to_string());
+                return;
+            }
+            self.prompt.clear();
+            self.error = None;
+            self.streaming.clear();
+            self.reload();
+            self.select(id);
+            self.status = "Codex Streaming…".into();
+            self.active = Some((
+                id,
+                rust_cos_core::app_server::start(
+                    self.stream.root.clone(),
+                    account,
+                    prompt,
+                    chat.thread,
+                ),
+            ));
             return;
         }
         if !PathBuf::from(&chat.workspace).is_dir() {
@@ -645,28 +717,40 @@ impl eframe::App for App {
         self.poll();
         self.poll_models();
         self.plan.poll(&self.store);
-        if self.active.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+        self.stream.poll(ctx);
+        if (self.active.is_some() || self.stream.busy())
+            && ctx.input(|i| i.viewport().close_requested())
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = true;
+            self.stream.cancel();
             if let Some((_, run)) = &self.active {
                 run.cancel.store(true, Ordering::Relaxed);
             }
         }
-        if self.closing && self.active.is_none() {
+        if self.closing && self.active.is_none() && !self.stream.busy() {
             self.persist_preferences();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if self.active.is_some() || self.model_request.is_some() || self.plan.busy() {
+        if self.active.is_some()
+            || self.model_request.is_some()
+            || self.plan.busy()
+            || self.stream.busy()
+        {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
         self.render_workspace(ctx);
         if let Some(account) = self.plan.show(ctx, &self.store, self.active.is_some()) {
             self.new_plan_chat(&account);
         }
+        if let Some(account) = self.stream.show(ctx, self.active.is_some()) {
+            self.new_stream_chat(&account);
+        }
         let modal_open = self.settings
             || self.model_picker
             || self.plan.open
+            || self.stream.open
             || self.confirm_delete
             || self.project_picker.is_some()
             || self.export_picker.is_some()

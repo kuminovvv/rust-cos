@@ -1,4 +1,5 @@
 # Decisions
+- Codex Streaming Beta is opt-in and separate from the existing CLI because App Server does not accept --ignore-user-config. Dedicated CODEX_HOME and workspace, explicit ChatGPT login, exclusive profile lock, account-bound chats, read-only sandbox and network-disabled policy, verified cwd, denial of server-initiated requests. Omitted networkAccess uses the schema default false; explicit non-false values are rejected. Profile separation is not proof of full filesystem read isolation. No credential copying or silent migration. Live inference and cancellation remain unverified.
 - Windows-first x64; Rust workspace. Do not modify the installed upstream CoS or existing user data.
 - Keep provider integration behind a Rust module. Native UI does not depend on Electron/Tauri.
 - Upstream's browser extension observes and automates ChatGPT UI; its README warns this is not a public automation API. Normal ChatGPT parity and automatic full cloud history import are unresolved. Use authorized interfaces and user-provided exports; never extract cookies/tokens or bypass limits.
