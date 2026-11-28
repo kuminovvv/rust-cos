@@ -18,4 +18,6 @@ Accepted: 0% (0/15). In development: 00 Audit; preliminary native prototype and 
 - Daily-use functionality: persistent project catalog and preferences, native file dialogs dispatched off the UI thread, Markdown rendering, chat rename/export, in-memory per-chat drafts, shortcuts, localized agent activity, close-time cancellation.
 - Real Codex integration test passed: read-only project file access, same-thread resume, correct marker returned in both turns, test file unchanged. Seven offline tests passed. Installed build verified by SHA-256; theme survived restart, new chat and rename checked in GUI.
 
-Next: validate native file-picker selection and export end to end, attachments, provider/model controls, streaming, MCP and sync; complete provider and UI architecture acceptance and parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
+- Reproduced the Windows folder-picker problem: the shell opened rustyfiles instead of a selection dialog. Replaced project selection and Markdown export with in-app path dialogs, directory navigation and no-overwrite export. Installed build verified; GUI selected a synthetic project, created a chat and saved its Markdown file.
+
+Next: attachments, provider/model controls, streaming, MCP and sync; verify rich Markdown and cancellation, complete provider and UI architecture acceptance and parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.

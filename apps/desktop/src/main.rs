@@ -69,12 +69,47 @@ struct App {
     saved_preferences: (bool, bool, bool, String),
     closing: bool,
     file_dialog: Option<mpsc::Receiver<DialogResult>>,
+    project_picker: Option<ProjectPicker>,
+    export_picker: Option<(i64, String)>,
 }
 
 enum DialogResult {
-    Project(Option<PathBuf>, bool),
     Import(Option<PathBuf>),
-    Export(Result<bool, String>),
+}
+
+struct ProjectPicker {
+    path: String,
+    start_chat: bool,
+    directories: Vec<PathBuf>,
+    error: Option<String>,
+}
+
+impl ProjectPicker {
+    fn new(path: String, start_chat: bool) -> Self {
+        let mut picker = Self {
+            path,
+            start_chat,
+            directories: Vec::new(),
+            error: None,
+        };
+        picker.refresh();
+        picker
+    }
+    fn refresh(&mut self) {
+        self.directories.clear();
+        self.error = None;
+        match std::fs::read_dir(self.path.trim()) {
+            Ok(entries) => {
+                self.directories = entries
+                    .flatten()
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                    .map(|entry| entry.path())
+                    .collect();
+                self.directories.sort();
+            }
+            Err(e) => self.error = Some(format!("Не удалось открыть папку: {e}")),
+        }
+    }
 }
 
 impl App {
@@ -116,6 +151,8 @@ impl App {
             saved_preferences: (dark, sidebar, inspector, workspace),
             closing: false,
             file_dialog: None,
+            project_picker: None,
+            export_picker: None,
         };
         s.reload();
         if let Some(id) = s.chats.first().map(|c| c.id) {
@@ -171,14 +208,7 @@ impl App {
     }
 
     fn choose_project(&mut self, start_chat: bool) {
-        self.open_dialog(move || {
-            DialogResult::Project(
-                rfd::FileDialog::new()
-                    .set_title("Выберите папку проекта")
-                    .pick_folder(),
-                start_chat,
-            )
-        });
+        self.project_picker = Some(ProjectPicker::new(self.workspace.clone(), start_chat));
     }
 
     fn open_dialog(&mut self, task: impl FnOnce() -> DialogResult + Send + 'static) {
@@ -204,18 +234,16 @@ impl App {
             }
         };
         self.file_dialog = None;
-        match result {
-            DialogResult::Project(Some(path), start_chat) => {
-                self.add_project_path(path, start_chat)
-            }
-            DialogResult::Import(Some(path)) => self.import_path = path.display().to_string(),
-            DialogResult::Export(Ok(true)) => self.status = "Чат экспортирован".into(),
-            DialogResult::Export(Err(e)) => self.error = Some(e),
-            _ => {}
+        if let DialogResult::Import(Some(path)) = result {
+            self.import_path = path.display().to_string();
         }
     }
 
     fn add_project_path(&mut self, path: PathBuf, start_chat: bool) {
+        if !path.is_absolute() || !path.is_dir() {
+            self.error = Some("Выберите существующую папку по абсолютному пути.".into());
+            return;
+        }
         let path = path.display().to_string();
         if let Err(e) = self.store.add_project(&path) {
             self.error = Some(e.to_string());
@@ -255,25 +283,15 @@ impl App {
     }
 
     fn export_chat(&mut self, id: i64) {
-        let result = self.store.export_markdown(id).map_err(|e| e.to_string());
-        match result {
-            Ok(md) => {
-                self.open_dialog(move || {
-                    let result = rfd::FileDialog::new()
-                        .set_title("Экспорт чата")
-                        .add_filter("Markdown", &["md"])
-                        .set_file_name(format!("chat-{id}.md"))
-                        .save_file()
-                        .map_or(Ok(false), |path| {
-                            std::fs::write(path, md)
-                                .map(|_| true)
-                                .map_err(|e| e.to_string())
-                        });
-                    DialogResult::Export(result)
-                });
-            }
-            Err(e) => self.error = Some(e),
-        }
+        let folder = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .map(|p| p.join("Downloads"))
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| PathBuf::from(&self.workspace));
+        self.export_picker = Some((
+            id,
+            folder.join(format!("chat-{id}.md")).display().to_string(),
+        ));
     }
     fn send(&mut self) {
         if self.active.is_some() || self.prompt.trim().is_empty() {
@@ -459,6 +477,122 @@ impl eframe::App for App {
                         }
                     });
                 });
+        }
+        if let Some(mut picker) = self.project_picker.take() {
+            let mut keep = true;
+            egui::Window::new("Выберите папку проекта")
+                .collapsible(false)
+                .default_width(520.0)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("Вверх").clicked() {
+                            if let Some(parent) = PathBuf::from(picker.path.trim()).parent() {
+                                picker.path = parent.display().to_string();
+                                picker.refresh();
+                            }
+                        }
+                        let edit = ui.add_sized(
+                            [(ui.available_width() - 90.0).max(100.0), 24.0],
+                            TextEdit::singleline(&mut picker.path),
+                        );
+                        if ui.button("Открыть").clicked()
+                            || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        {
+                            picker.refresh();
+                        }
+                    });
+                    if let Some(error) = &picker.error {
+                        ui.label(error);
+                    }
+                    let mut next = None;
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .show(ui, |ui| {
+                            for path in &picker.directories {
+                                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                                if ui.selectable_label(false, name).clicked() {
+                                    next = Some(path.display().to_string());
+                                }
+                            }
+                        });
+                    if let Some(path) = next {
+                        picker.path = path;
+                        picker.refresh();
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Отмена").clicked() {
+                            keep = false;
+                        }
+                        let path = PathBuf::from(picker.path.trim());
+                        if ui
+                            .add_enabled(
+                                path.is_absolute() && path.is_dir(),
+                                egui::Button::new("Выбрать папку"),
+                            )
+                            .clicked()
+                        {
+                            self.add_project_path(path, picker.start_chat);
+                            keep = false;
+                        }
+                    });
+                });
+            if keep {
+                self.project_picker = Some(picker);
+            }
+        }
+        if let Some((id, mut path)) = self.export_picker.take() {
+            let mut keep = true;
+            egui::Window::new("Экспорт чата")
+                .collapsible(false)
+                .default_width(520.0)
+                .show(ctx, |ui| {
+                    ui.label(
+                        "Путь к новому Markdown-файлу. Существующие файлы не перезаписываются.",
+                    );
+                    ui.add(TextEdit::singleline(&mut path).desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        if ui.button("Отмена").clicked() {
+                            keep = false;
+                        }
+                        if ui.button("Сохранить Markdown").clicked() {
+                            use std::io::Write;
+                            let target = PathBuf::from(path.trim());
+                            let result = if !target.is_absolute()
+                                || !target
+                                    .extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                            {
+                                Err("Укажите абсолютный путь к файлу .md".into())
+                            } else {
+                                self.store
+                                    .export_markdown(id)
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|md| {
+                                        std::fs::OpenOptions::new()
+                                            .write(true)
+                                            .create_new(true)
+                                            .open(&target)
+                                            .and_then(|mut file| file.write_all(md.as_bytes()))
+                                            .map_err(|e| e.to_string())
+                                    })
+                            };
+                            match result {
+                                Ok(()) => {
+                                    self.status = "Чат экспортирован".into();
+                                    self.error = None;
+                                    keep = false;
+                                }
+                                Err(e) => self.error = Some(e),
+                            }
+                        }
+                    });
+                    if let Some(error) = &self.error {
+                        ui.label(error);
+                    }
+                });
+            if keep {
+                self.export_picker = Some((id, path));
+            }
         }
         if let Some((id, mut title)) = self.rename.take() {
             let mut keep = true;
