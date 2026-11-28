@@ -17,4 +17,6 @@
 
 Redesign verification: cargo fmt, cargo clippy --workspace --all-targets --locked -- -D warnings, cargo test --workspace --locked (4 passed, 1 live ignored), cargo build --release --locked; installed executable hash matched release executable. The live provider test was not repeated for the UI-only changes.
 
+Hugeicons update: PASS — cargo fmt, Clippy with warnings denied, all 5 offline tests (including all 21 SVGs rasterized with nonempty pixels), release build and installed executable hash verification. Dark and light screenshots checked; history preserved. Live provider smoke not repeated for icon-only changes.
+
 Remaining: visual design acceptance, GPUI comparison, ordinary ChatGPT integration, full feature parity, security and installer acceptance. No stage is marked accepted.

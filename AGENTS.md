@@ -1,2 +1,4 @@
 # Instructions
 Read ROADMAP.md, PROGRESS.md and DECISIONS.md. Work in this repository only. Do not alter installed CoS, credentials, unrelated projects, or bypass safety/usage controls. Update TEST_REPORT.md with actual commands/results, preserve pending tasks and report blockers. Run cargo fmt, cargo clippy and cargo test before claiming a stage. Commit tested source, not chats or private local data. No fake functionality. Do not count unaccepted stages.
+
+Use Hugeicons for all application icons (https://hugeicons.com/icons), not manually drawn icons or text glyphs. Download free Stroke Rounded SVGs from https://cdn.hugeicons.com/icons/<name>-stroke-rounded.svg?v=2.0 to the Windows Pictures/icons directory, then copy the selected assets into apps/desktop/assets/icons with the MIT notice. Render via the shared icons module; no CDN access at runtime. Do not redistribute Pro assets without the required license.

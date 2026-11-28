@@ -1,0 +1,105 @@
+//! Locally bundled MIT-licensed Hugeicons SVGs; rasterized once into tintable masks.
+use eframe::egui::{self, Color32, Context, Rect, TextureHandle, Ui, Vec2};
+
+fn source(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "home-01" => include_bytes!("../assets/icons/home-01-stroke-rounded.svg"),
+        "add-01" => include_bytes!("../assets/icons/add-01-stroke-rounded.svg"),
+        "search-01" => include_bytes!("../assets/icons/search-01-stroke-rounded.svg"),
+        "sidebar-left" => include_bytes!("../assets/icons/sidebar-left-stroke-rounded.svg"),
+        "arrow-left-01" => include_bytes!("../assets/icons/arrow-left-01-stroke-rounded.svg"),
+        "menu-01" => include_bytes!("../assets/icons/menu-01-stroke-rounded.svg"),
+        "copy-01" => include_bytes!("../assets/icons/copy-01-stroke-rounded.svg"),
+        "settings-01" => include_bytes!("../assets/icons/settings-01-stroke-rounded.svg"),
+        "sun-01" => include_bytes!("../assets/icons/sun-01-stroke-rounded.svg"),
+        "moon-01" => include_bytes!("../assets/icons/moon-01-stroke-rounded.svg"),
+        "edit-02" => include_bytes!("../assets/icons/edit-02-stroke-rounded.svg"),
+        "folder-01" => include_bytes!("../assets/icons/folder-01-stroke-rounded.svg"),
+        "arrow-down-01" => include_bytes!("../assets/icons/arrow-down-01-stroke-rounded.svg"),
+        "arrow-right-01" => include_bytes!("../assets/icons/arrow-right-01-stroke-rounded.svg"),
+        "arrow-up-01" => include_bytes!("../assets/icons/arrow-up-01-stroke-rounded.svg"),
+        "arrow-up-02" => include_bytes!("../assets/icons/arrow-up-02-stroke-rounded.svg"),
+        "stop" => include_bytes!("../assets/icons/stop-stroke-rounded.svg"),
+        "more-horizontal" => include_bytes!("../assets/icons/more-horizontal-stroke-rounded.svg"),
+        "database-01" => include_bytes!("../assets/icons/database-01-stroke-rounded.svg"),
+        "computer" => include_bytes!("../assets/icons/computer-stroke-rounded.svg"),
+        "file-02" => include_bytes!("../assets/icons/file-02-stroke-rounded.svg"),
+        _ => return None,
+    })
+}
+fn rasterize(svg: &[u8]) -> Option<egui::ColorImage> {
+    let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()).ok()?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(96, 96)?;
+    let transform = resvg::tiny_skia::Transform::from_scale(
+        96.0 / tree.size().width(),
+        96.0 / tree.size().height(),
+    );
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let pixels = pixmap
+        .data()
+        .chunks_exact(4)
+        .flat_map(|p| [255, 255, 255, p[3]])
+        .collect::<Vec<_>>();
+    Some(egui::ColorImage::from_rgba_unmultiplied([96, 96], &pixels))
+}
+fn texture(ctx: &Context, name: &str) -> Option<TextureHandle> {
+    let id = egui::Id::new(("hugeicons_svg", name));
+    if let Some(handle) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
+        return Some(handle);
+    }
+    let image = rasterize(source(name)?)?;
+    let handle = ctx.load_texture(
+        format!("hugeicons/{name}"),
+        image,
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|d| d.insert_temp(id, handle.clone()));
+    Some(handle)
+}
+pub fn paint(ui: &Ui, name: &str, rect: Rect, color: Color32) {
+    if let Some(handle) = texture(ui.ctx(), name) {
+        ui.painter().image(
+            handle.id(),
+            rect,
+            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            color,
+        );
+    }
+}
+pub fn image(ui: &Ui, name: &str, size: f32, color: Color32) -> egui::Image<'static> {
+    let handle = texture(ui.ctx(), name).expect("bundled Hugeicons SVG must render");
+    egui::Image::new((handle.id(), Vec2::splat(size))).tint(color)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn all_bundled_icons_render() {
+        for name in [
+            "home-01",
+            "add-01",
+            "search-01",
+            "sidebar-left",
+            "arrow-left-01",
+            "menu-01",
+            "copy-01",
+            "settings-01",
+            "sun-01",
+            "moon-01",
+            "edit-02",
+            "folder-01",
+            "arrow-down-01",
+            "arrow-right-01",
+            "arrow-up-01",
+            "arrow-up-02",
+            "stop",
+            "more-horizontal",
+            "database-01",
+            "computer",
+            "file-02",
+        ] {
+            let img = rasterize(source(name).unwrap()).unwrap();
+            assert!(img.pixels.iter().any(|c| c.a() > 0), "empty icon {name}");
+        }
+    }
+}

@@ -5,6 +5,7 @@ use rust_cos_core::{
     Chat, Message, Store,
 };
 use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
+mod icons;
 mod ui;
 
 fn main() -> eframe::Result<()> {

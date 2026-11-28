@@ -132,120 +132,49 @@ pub fn configure_style(ctx: &Context, dark: bool) {
     ctx.set_style(s);
 }
 
-fn icon(ui: &mut Ui, glyph: &str, tip: &str) -> egui::Response {
+fn icon(ui: &mut Ui, name: &str, tip: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(32.0), egui::Sense::click());
     let p = Palette::new(ui.visuals().dark_mode);
-    let painter = ui.painter();
     if response.hovered() || response.has_focus() {
-        painter.rect_filled(rect, 7.0, p.hover);
+        ui.painter().rect_filled(rect, 7.0, p.hover);
     }
-    let c = rect.center();
-    let color = if response.hovered() { p.text } else { p.muted };
-    let stroke = Stroke::new(1.4_f32, color);
-    let pos = |x: f32, y: f32| c + Vec2::new(x, y);
-    let line = |a: (f32, f32), b: (f32, f32)| {
-        painter.line_segment([pos(a.0, a.1), pos(b.0, b.1)], stroke);
-    };
-    let outline = |x: f32, y: f32, w: f32, h: f32, r: f32| {
-        painter.rect_stroke(
-            Rect::from_min_size(pos(x, y), Vec2::new(w, h)),
-            r,
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-    };
-    match glyph {
-        "＋" => {
-            line((-6.0, 0.0), (6.0, 0.0));
-            line((0.0, -6.0), (0.0, 6.0));
-        }
-        "⌕" => {
-            painter.circle_stroke(pos(-1.5, -1.5), 4.5, stroke);
-            line((2.0, 2.0), (6.5, 6.5));
-        }
-        "⌂" => {
-            line((-7.0, -1.0), (0.0, -7.0));
-            line((0.0, -7.0), (7.0, -1.0));
-            line((-5.5, -2.0), (-5.5, 6.0));
-            line((5.5, -2.0), (5.5, 6.0));
-            line((-5.5, 6.0), (-1.8, 6.0));
-            line((5.5, 6.0), (1.8, 6.0));
-            line((-1.8, 6.0), (-1.8, 1.5));
-            line((1.8, 6.0), (1.8, 1.5));
-            line((-1.8, 1.5), (1.8, 1.5));
-        }
-        "◫" => {
-            outline(-7.0, -6.0, 14.0, 12.0, 2.0);
-            line((-2.0, -5.0), (-2.0, 5.0));
-        }
-        "‹" => {
-            line((2.0, -5.0), (-3.0, 0.0));
-            line((-3.0, 0.0), (2.0, 5.0));
-        }
-        "☰" => {
-            for y in [-4.5, 0.0, 4.5] {
-                line((-6.0, y), (6.0, y));
-            }
-        }
-        "▣" => {
-            outline(-6.5, -6.5, 10.0, 10.0, 2.0);
-            outline(-2.0, -2.0, 9.0, 9.0, 2.0);
-        }
-        "⚙" => {
-            painter.circle_stroke(c, 4.5, stroke);
-            painter.circle_stroke(c, 1.8, stroke);
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::FRAC_PI_4;
-                let v = Vec2::new(a.cos(), a.sin());
-                painter.line_segment([c + v * 4.5, c + v * 7.0], stroke);
-            }
-        }
-        "☼" => {
-            painter.circle_stroke(c, 3.3, stroke);
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::FRAC_PI_4;
-                let v = Vec2::new(a.cos(), a.sin());
-                painter.line_segment([c + v * 5.0, c + v * 7.0], stroke);
-            }
-        }
-        "☾" => {
-            painter.add(egui::Shape::line(
-                vec![
-                    pos(3.0, -6.0),
-                    pos(-2.0, -6.0),
-                    pos(-6.0, -2.0),
-                    pos(-6.0, 2.5),
-                    pos(-2.0, 6.0),
-                    pos(3.0, 6.0),
-                    pos(6.0, 3.0),
-                    pos(2.0, 2.0),
-                    pos(0.0, -1.5),
-                    pos(1.0, -4.5),
-                    pos(3.0, -6.0),
-                ],
-                stroke,
-            ));
-        }
-        _ => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                glyph,
-                FontId::proportional(17.0),
-                color,
-            );
-        }
-    }
+    super::icons::paint(
+        ui,
+        name,
+        Rect::from_center_size(rect.center(), Vec2::splat(18.0)),
+        if response.hovered() { p.text } else { p.muted },
+    );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
-    response.on_hover_text(tip)
+    response
+        .on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 fn row(ui: &mut Ui, label: &str, selected: bool, indent: f32, p: Palette) -> egui::Response {
+    icon_row(ui, &[], label, selected, indent, p)
+}
+fn icon_row(
+    ui: &mut Ui,
+    icons: &[&str],
+    label: &str,
+    selected: bool,
+    indent: f32,
+    p: Palette,
+) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 29.0), egui::Sense::click());
     if selected || response.hovered() {
         ui.painter().rect_filled(rect, 7.0, p.hover);
     }
-    let left = rect.left() + 10.0 + indent;
+    let mut left = rect.left() + 10.0 + indent;
+    for name in icons {
+        super::icons::paint(
+            ui,
+            name,
+            Rect::from_center_size(egui::pos2(left + 8.0, rect.center().y), Vec2::splat(16.0)),
+            p.muted,
+        );
+        left += 21.0;
+    }
     let max_chars = ((rect.right() - left - 10.0) / 7.0).max(3.0) as usize;
     let shown = if label.chars().count() > max_chars {
         format!(
@@ -266,7 +195,16 @@ fn row(ui: &mut Ui, label: &str, selected: bool, indent: f32, p: Palette) -> egu
         p.text,
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    response.on_hover_text(label)
+    response
+        .on_hover_text(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+fn source_label(ui: &mut Ui, name: &str, label: &str, p: Palette) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.add(super::icons::image(ui, name, 15.0, p.muted));
+        ui.add(egui::Label::new(RichText::new(label).size(12.0)).truncate())
+    })
+    .inner
 }
 fn caption(ui: &mut Ui, text: &str, p: Palette) {
     ui.label(RichText::new(text).size(12.0).color(p.muted).strong());
@@ -309,7 +247,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 egui::menu::bar(ui, |ui| {
-                    if icon(ui, "◫", "Показать или скрыть историю").clicked()
+                    if icon(ui, "sidebar-left", "Показать или скрыть историю").clicked()
                     {
                         self.sidebar = !self.sidebar
                     }
@@ -368,27 +306,32 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
-                    if icon(ui, "⌂", "Чаты").clicked() {
+                    if icon(ui, "home-01", "Чаты").clicked() {
                         self.sidebar = true;
                     }
-                    if icon(ui, "＋", "Новый чат").clicked() {
+                    if icon(ui, "add-01", "Новый чат").clicked() {
                         self.new_chat();
                     }
-                    if icon(ui, "⌕", "Поиск чатов").clicked() {
+                    if icon(ui, "search-01", "Поиск чатов").clicked() {
                         self.sidebar = true;
                         self.focus_search = true;
                     }
                     ui.add_space(6.0);
                     ui.separator();
-                    if icon(ui, "◫", "Панель сведений").clicked() {
+                    if icon(ui, "sidebar-left", "Панель сведений").clicked() {
                         self.inspector = !self.inspector;
                     }
                 });
                 ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-                    if icon(ui, "⚙", "Настройки").clicked() {
+                    if icon(ui, "settings-01", "Настройки").clicked() {
                         self.settings = true;
                     }
-                    if icon(ui, if self.dark { "☼" } else { "☾" }, "Переключить тему").clicked()
+                    if icon(
+                        ui,
+                        if self.dark { "sun-01" } else { "moon-01" },
+                        "Переключить тему",
+                    )
+                    .clicked()
                     {
                         self.toggle_theme(ctx);
                     }
@@ -408,16 +351,17 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Rust CoS").size(17.0).strong());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icon(ui, "⌕", "Поиск").clicked() {
+                            if icon(ui, "search-01", "Поиск").clicked() {
                                 self.focus_search = true;
                             }
-                            if icon(ui, "‹", "Свернуть историю").clicked() {
+                            if icon(ui, "arrow-left-01", "Свернуть историю").clicked()
+                            {
                                 self.sidebar = false;
                             }
                         });
                     });
                     ui.add_space(5.0);
-                    if row(ui, "✎  Новый чат", false, 0.0, p).clicked() {
+                    if icon_row(ui, &["edit-02"], "Новый чат", false, 0.0, p).clicked() {
                         self.new_chat();
                     }
                     ui.add_space(6.0);
@@ -466,9 +410,17 @@ impl App {
                                     })
                                     .unwrap_or(true);
                                 let id = egui::Id::new(("project_open", path));
-                                let response = row(
+                                let response = icon_row(
                                     ui,
-                                    &format!("{}  ▱  {name}", if expanded { "⌄" } else { "›" }),
+                                    &[
+                                        if expanded {
+                                            "arrow-down-01"
+                                        } else {
+                                            "arrow-right-01"
+                                        },
+                                        "folder-01",
+                                    ],
+                                    &name,
                                     false,
                                     0.0,
                                     p,
@@ -559,31 +511,34 @@ impl App {
                 );
                 region(ui, top.shrink2(Vec2::new(12.0, 6.0)), |ui| {
                     ui.horizontal(|ui| {
-                        if !self.sidebar && icon(ui, "☰", "Показать историю").clicked()
+                        if !self.sidebar && icon(ui, "menu-01", "Показать историю").clicked()
                         {
                             self.sidebar = true;
                         }
-                        ui.label(RichText::new("▱").size(15.0).color(p.muted));
+                        ui.add(super::icons::image(ui, "folder-01", 16.0, p.muted));
                         ui.add(
                             egui::Label::new(RichText::new(&title).size(13.0).strong()).truncate(),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icon(ui, "◫", "Сведения о чате").clicked() {
+                            if icon(ui, "sidebar-left", "Сведения о чате").clicked() {
                                 self.inspector = !self.inspector;
                             }
-                            ui.menu_button(RichText::new("···").size(17.0), |ui| {
-                                if ui.button("Настройки").clicked() {
-                                    self.settings = true;
-                                    ui.close_menu();
-                                }
-                                if self.selected.is_some()
-                                    && self.active.is_none()
-                                    && ui.button("Удалить локальный чат").clicked()
-                                {
-                                    self.confirm_delete = true;
-                                    ui.close_menu();
-                                }
-                            });
+                            ui.menu_image_button(
+                                super::icons::image(ui, "more-horizontal", 18.0, p.muted),
+                                |ui| {
+                                    if ui.button("Настройки").clicked() {
+                                        self.settings = true;
+                                        ui.close_menu();
+                                    }
+                                    if self.selected.is_some()
+                                        && self.active.is_none()
+                                        && ui.button("Удалить локальный чат").clicked()
+                                    {
+                                        self.confirm_delete = true;
+                                        ui.close_menu();
+                                    }
+                                },
+                            );
                         });
                     });
                 });
@@ -667,7 +622,7 @@ impl App {
                                             .wrap()
                                             .selectable(true),
                                     );
-                                    if icon(ui, "▣", "Копировать сообщение").clicked()
+                                    if icon(ui, "copy-01", "Копировать сообщение").clicked()
                                     {
                                         ctx.copy_text(msg.content.clone());
                                     }
@@ -710,7 +665,7 @@ impl App {
                                 && ui
                                     .input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Enter));
                             ui.horizontal(|ui| {
-                                if icon(ui, "＋", "Рабочая папка и настройки").clicked()
+                                if icon(ui, "add-01", "Рабочая папка и настройки").clicked()
                                 {
                                     self.settings = true;
                                 }
@@ -743,9 +698,13 @@ impl App {
                                         if ui
                                             .add_sized(
                                                 [31.0, 31.0],
-                                                Button::new(
-                                                    RichText::new("■").color(Color32::WHITE),
-                                                )
+                                                Button::image(super::icons::image(
+                                                    ui,
+                                                    "stop",
+                                                    18.0,
+                                                    Color32::WHITE,
+                                                ))
+                                                .image_tint_follows_text_color(false)
                                                 .fill(p.accent)
                                                 .corner_radius(16),
                                             )
@@ -759,11 +718,13 @@ impl App {
                                         if ui
                                             .add_enabled(
                                                 ready,
-                                                Button::new(
-                                                    RichText::new("↑")
-                                                        .size(19.0)
-                                                        .color(Color32::WHITE),
-                                                )
+                                                Button::image(super::icons::image(
+                                                    ui,
+                                                    "arrow-up-02",
+                                                    18.0,
+                                                    Color32::WHITE,
+                                                ))
+                                                .image_tint_follows_text_color(false)
                                                 .min_size(Vec2::splat(31.0))
                                                 .fill(p.accent)
                                                 .corner_radius(16),
@@ -805,7 +766,7 @@ impl App {
                             content.right() - inspector_width - 12.0,
                             content.top() + 10.0,
                         ),
-                        Vec2::new(inspector_width, 236.0),
+                        Vec2::new(inspector_width, 280.0),
                     );
                     region(ui, dock, |ui| {
                         Frame::new()
@@ -818,7 +779,8 @@ impl App {
                                 if let Some(message) =
                                     self.messages.iter().rev().find(|m| m.role == "assistant")
                                 {
-                                    if row(ui, "▣  Копировать ответ", false, 0.0, p).clicked()
+                                    if icon_row(ui, &["copy-01"], "Копировать ответ", false, 0.0, p)
+                                        .clicked()
                                     {
                                         ctx.copy_text(message.content.clone());
                                     }
@@ -829,26 +791,24 @@ impl App {
                                 }
                                 ui.add_space(12.0);
                                 caption(ui, "Источники", p);
-                                ui.label(
-                                    RichText::new(if archive {
-                                        "▤  Локальный архив ChatGPT"
+                                source_label(
+                                    ui,
+                                    if archive { "file-02" } else { "computer" },
+                                    if archive {
+                                        "Локальный архив ChatGPT"
                                     } else {
-                                        "◉  Codex CLI"
-                                    })
-                                    .size(12.0),
+                                        "Codex CLI"
+                                    },
+                                    p,
                                 );
-                                ui.label(RichText::new("▤  Локальная история SQLite").size(12.0));
+                                source_label(ui, "database-01", "Локальная история SQLite", p);
                                 if let Some(chat) = &self.current {
                                     if !chat.workspace.is_empty() {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(format!(
-                                                    "▱  {}",
-                                                    project_name(&chat.workspace)
-                                                ))
-                                                .size(12.0),
-                                            )
-                                            .truncate(),
+                                        source_label(
+                                            ui,
+                                            "folder-01",
+                                            &project_name(&chat.workspace),
+                                            p,
                                         )
                                         .on_hover_text(&chat.workspace);
                                     }

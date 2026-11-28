@@ -12,4 +12,6 @@ Accepted: 0% (0/15). In development: 00 Audit; preliminary native prototype and 
 
 - Redesigned the native workspace from the user's ChatGPT/Codex Desktop reference: navigation rail, project grouping, compact history, bounded chat column, pinned composer, light/dark palettes, vector icons and optional inspector. Installed and checked both themes and sidebar collapse/restore; existing history retained. See DESIGN_SYSTEM.md. Design acceptance remains open.
 
+- Replaced the custom application icons with 21 Hugeicons Stroke Rounded SVG assets, cached in Pictures/icons and embedded locally in Rust. Both themes visually checked. All bundled SVGs pass the rendering test.
+
 Next: user visual review, rich message rendering, decide final UI framework and supported regular ChatGPT provider route, complete parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
