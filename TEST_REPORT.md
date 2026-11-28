@@ -10,6 +10,9 @@
 | codex login status | Logged in using ChatGPT |
 | Direct official CLI smoke test (synthetic text, read-only) | PASS: RUST_COS_OK, exit 0. CLI itself fell back to HTTPS after WebSocket 403. |
 | cargo test -p rust-cos-core --locked live_provider_smoke -- --ignored --nocapture | PASS: 1 test, 12.96s; real response through Rust adapter |
-| Native GUI screenshot and interactive acceptance | BLOCKED: desktop identity could not be resolved, two launch attempts rejected; no visual inspection |
+| Native GUI launch and accessibility inspection | PASS on retry after desktop identity recovered: installed executable opened, controls accessible |
+| End-to-end GUI conversation | PASS: typed synthetic prompt, clicked Send, received RUST_COS_UI_OK, status returned to ready |
+| Local history after restart | PASS: closed app, confirmed window absent, relaunched; user message and assistant answer restored |
+| Visual design acceptance | Pending detailed visual review |
 
-Remaining: real UI flow and restart, GPUI comparison, ordinary ChatGPT integration, full feature parity, security and installer acceptance. No stage is marked accepted.
+Remaining: visual design acceptance, GPUI comparison, ordinary ChatGPT integration, full feature parity, security and installer acceptance. No stage is marked accepted.

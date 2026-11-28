@@ -8,6 +8,6 @@ Accepted: 0% (0/15). In development: 00 Audit; preliminary native prototype and 
 - Supported Codex CLI backend is an optional agent provider, NOT normal ChatGPT conversations; subscription allowance applies subject to account rules. Official API and custom MCP routes require additional implementation and verification.
 - Windows release executable compiled successfully; Clippy passed, 4 unit tests passed, 1 separately executed live adapter smoke test passed.
 - Official archive import handles visible text of current branches, deduplicated by account label and source ID.
-- GUI acceptance blocked by DESKTOP_IDENTITY_REQUIRED; do not claim visual acceptance or full stage completion.
+- Desktop identity recovered. Installed native window opened, accepted a test prompt, displayed a real answer (RUST_COS_UI_OK), returned to ready state, and restored both messages after closing and relaunching. Interactive smoke test passed; visual design acceptance remains open.
 
-Next: visually inspect the native app, test end-to-end UI conversation and restart, decide UI framework and supported regular ChatGPT provider route, complete parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
+Next: visually review and refine the native app, decide UI framework and supported regular ChatGPT provider route, complete parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
