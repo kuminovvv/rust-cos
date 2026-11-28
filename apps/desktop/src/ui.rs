@@ -56,6 +56,10 @@ impl Palette {
     }
 }
 
+pub(super) fn workspace_background(dark: bool) -> [f32; 4] {
+    Palette::new(dark).sidebar.to_normalized_gamma_f32()
+}
+
 pub fn configure_fonts(ctx: &Context) {
     let Some(windows) = std::env::var_os("WINDIR") else {
         return;
@@ -263,7 +267,7 @@ impl App {
     pub(super) fn render_workspace(&mut self, ctx: &Context) {
         let p = Palette::new(self.dark);
         egui::TopBottomPanel::top("application_menu")
-            .exact_height(28.0)
+            .exact_height(32.0)
             .show_separator_line(false)
             .frame(
                 Frame::new()
@@ -324,13 +328,14 @@ impl App {
         egui::SidePanel::left("navigation_rail")
             .exact_width(48.0)
             .resizable(false)
-            .show_separator_line(false)
+            .show_separator_line(self.sidebar)
             .frame(
                 Frame::new()
                     .fill(p.sidebar)
                     .inner_margin(egui::Margin::same(7)),
             )
             .show(ctx, |ui| {
+                ui.set_min_height(ui.available_height());
                 ui.vertical_centered(|ui| {
                     if icon(ui, "home-01", "Чаты").clicked() {
                         self.sidebar = true;
@@ -375,6 +380,7 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(8, 9)),
                 )
                 .show(ctx, |ui| {
+                    ui.set_min_height(ui.available_height());
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Rust CoS").size(17.0).strong());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -417,7 +423,8 @@ impl App {
                     let mut new_workspace = None;
                     ScrollArea::vertical()
                         .auto_shrink([false, false])
-                        .max_height((ui.available_height() - 28.0).max(60.0))
+                        .min_scrolled_height(0.0)
+                        .max_height((ui.available_height() - 28.0).max(0.0))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             caption(ui, "Проекты", p);
@@ -523,9 +530,21 @@ impl App {
                 });
         }
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(p.canvas))
+            .frame(
+                Frame::new()
+                    .fill(p.canvas)
+                    .corner_radius(12)
+                    .outer_margin(egui::Margin {
+                        left: 0,
+                        right: 4,
+                        top: 0,
+                        bottom: 4,
+                    })
+                    .inner_margin(egui::Margin::same(2)),
+            )
             .show(ctx, |ui| {
                 let available = ui.max_rect();
+                ui.set_clip_rect(ui.clip_rect().intersect(available));
                 let title = self
                     .current
                     .as_ref()

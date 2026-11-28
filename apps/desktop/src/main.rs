@@ -11,8 +11,9 @@ mod ui;
 fn main() -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1440.0, 900.0])
+            .with_inner_size([1280.0, 760.0])
             .with_min_inner_size([760.0, 520.0]),
+        centered: true,
         ..Default::default()
     };
     eframe::run_native(
@@ -204,11 +205,7 @@ impl Drop for App {
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.dark {
-            egui::Color32::from_gray(24).to_normalized_gamma_f32()
-        } else {
-            egui::Color32::WHITE.to_normalized_gamma_f32()
-        }
+        ui::workspace_background(self.dark)
     }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if ctx.style().visuals.dark_mode != self.dark {

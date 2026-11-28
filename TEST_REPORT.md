@@ -23,4 +23,6 @@ Icon sharpness and theme fix: PASS — Clippy, 6 offline tests (including 21 SVG
 
 Compact icon refinement: PASS — 6 offline tests, including rasterization at 14 and 16 physical pixels, Clippy, release build and matching installed executable hash. Native window visually inspected after installation, including maximized dark layout. Angular arrow assets derived from the bundled MIT originals; no Pro SVG files added. User visual acceptance and physical multi-DPI testing remain pending.
 
+Rounded main workspace: PASS — formatting, Clippy, six offline tests, release build, matching installed executable SHA-256. Inspected installed normal-window dark and light themes and maximized dark theme. Main workspace corners, full-height sidebar, vertical rail separator and bottom composer verified visually. Existing history preserved. Live provider and physical multi-DPI tests not repeated.
+
 Remaining: visual design acceptance, GPUI comparison, ordinary ChatGPT integration, full feature parity, security and installer acceptance. No stage is marked accepted.
