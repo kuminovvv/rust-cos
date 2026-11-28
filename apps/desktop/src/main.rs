@@ -12,6 +12,7 @@ use std::{
     sync::{atomic::Ordering, mpsc},
     time::Duration,
 };
+mod design;
 mod icons;
 mod plan_ui;
 mod ui;
@@ -659,55 +660,132 @@ impl eframe::App for App {
         if let Some(account) = self.plan.show(ctx, &self.store, self.active.is_some()) {
             self.new_plan_chat(&account);
         }
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::N)) {
+        let modal_open = self.settings
+            || self.model_picker
+            || self.plan.open
+            || self.confirm_delete
+            || self.project_picker.is_some()
+            || self.export_picker.is_some()
+            || self.rename.is_some();
+        if !modal_open && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::N)) {
             self.new_chat();
         }
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::F)) {
+        if !modal_open && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::F)) {
             self.sidebar = true;
             self.focus_search = true;
         }
-        if self.settings {
+        if self.settings && self.project_picker.is_none() {
             let mut open = true;
-            egui::Window::new("Настройки").open(&mut open).collapsible(false).default_width(490.0).show(ctx,|ui|{
-                ui.heading("Рабочее пространство");
+            let dismissed = ui::dialog(ctx, "Настройки", 490.0, |ui| {
+                ui.label(ui::section_title("Рабочее пространство"));
                 ui.label("Папка для новых чатов. Старые чаты сохраняют исходную папку.");
                 ui.text_edit_singleline(&mut self.workspace);
-                if ui.button("Выбрать папку…").clicked(){self.choose_project(false);}
-                ui.checkbox(&mut self.allow_write,"Разрешить Codex запись в рабочую папку");
+                if ui.button("Выбрать папку…").clicked() {
+                    self.choose_project(false);
+                }
+                ui.checkbox(
+                    &mut self.allow_write,
+                    "Разрешить Codex запись в рабочую папку",
+                );
                 ui.separator();
-                ui.heading("Подключение");
-                ui.label("Codex CLI — агент разработки. ChatGPT через подписку — отдельное подключение.");
-                if ui.button("ChatGPT · Подписка").clicked(){self.plan.open_for(None, self.active.is_some());}
-                if ui.button(self.model_label()).clicked(){self.open_models();}
-                if ui.button("Открыть ChatGPT в браузере").clicked(){ctx.open_url(egui::OpenUrl::new_tab("https://chatgpt.com/"))}
+                ui.label(ui::section_title("Подключение"));
+                ui.label(
+                    "Codex CLI — агент разработки. ChatGPT через подписку — отдельное подключение.",
+                );
+                if ui.button("ChatGPT · Подписка").clicked() {
+                    self.plan.open_for(None, self.active.is_some());
+                    open = false;
+                }
+                if ui.button(self.model_label()).clicked() {
+                    self.open_models();
+                    open = false;
+                }
+                if ui.button("Открыть ChatGPT в браузере").clicked() {
+                    ctx.open_url(egui::OpenUrl::new_tab("https://chatgpt.com/"))
+                }
                 ui.label("Локальная история: %LOCALAPPDATA%/RustCoS/history.sqlite");
                 ui.separator();
-                ui.heading("Импорт истории ChatGPT");
+                ui.label(ui::section_title("Импорт истории ChatGPT"));
                 ui.label("Укажите извлечённый файл conversations.json из официального экспорта. Импортируется текст текущей ветки. Вложения и альтернативные ветки пока не поддерживаются.");
-                ui.add(TextEdit::singleline(&mut self.import_account).hint_text("Название аккаунта"));
-                ui.add(TextEdit::singleline(&mut self.import_path).hint_text("Путь к conversations.json"));
-                if ui.button("Выбрать файл…").clicked(){
-                    self.project_picker = Some(ProjectPicker::new(self.workspace.clone(), PickerPurpose::Import));
+                ui.add(
+                    TextEdit::singleline(&mut self.import_account).hint_text("Название аккаунта"),
+                );
+                ui.add(
+                    TextEdit::singleline(&mut self.import_path)
+                        .hint_text("Путь к conversations.json"),
+                );
+                if ui.button("Выбрать файл…").clicked() {
+                    self.project_picker = Some(ProjectPicker::new(
+                        self.workspace.clone(),
+                        PickerPurpose::Import,
+                    ));
                 }
-                if ui.add_enabled(self.active.is_none() && !self.import_path.trim().is_empty() && !self.import_account.trim().is_empty(),egui::Button::new("Импортировать локально")).clicked(){
-                    let result=std::fs::read_to_string(self.import_path.trim()).map_err(|e|e.to_string()).and_then(|json|self.store.import_archive(&json,&self.import_account));
-                    match result {Ok(n)=>{self.status=format!("Импортировано чатов: {n}");self.error=None;self.reload()},Err(e)=>self.error=Some(e)}
+                if ui
+                    .add_enabled(
+                        self.active.is_none()
+                            && !self.import_path.trim().is_empty()
+                            && !self.import_account.trim().is_empty(),
+                        ui::primary_button(ui, "Импортировать локально"),
+                    )
+                    .clicked()
+                {
+                    let result = std::fs::read_to_string(self.import_path.trim())
+                        .map_err(|e| e.to_string())
+                        .and_then(|json| self.store.import_archive(&json, &self.import_account));
+                    match result {
+                        Ok(n) => {
+                            self.status = format!("Импортировано чатов: {n}");
+                            self.error = None;
+                            self.reload()
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
                 }
+                ui.add_space(12.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), design::CONTROL_SIZE),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui.button("Готово").clicked() {
+                            open = false;
+                        }
+                    },
+                );
             });
-            self.settings = open;
+            self.settings = open && !dismissed;
         }
         if self.model_picker {
             let mut open = true;
             let mut options = self.provider_options.clone();
-            egui::Window::new("Модель Codex").open(&mut open).collapsible(false).default_width(420.0).show(ctx, |ui| {
-                ui.label("Каталог официального Codex. Доступность при отправке проверяет провайдер.");
-                if ui.button("ChatGPT · Подписка (новый чат)").clicked() { self.plan.open_for(None, self.active.is_some()); }
+            let dismissed = ui::dialog(ctx, "Модель Codex", 420.0, |ui| {
+                ui.label(
+                    "Каталог официального Codex. Доступность при отправке проверяет провайдер.",
+                );
+                if ui.button("ChatGPT · Подписка (новый чат)").clicked() {
+                    self.plan.open_for(None, self.active.is_some());
+                    open = false;
+                }
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(self.model_request.is_none() && self.active.is_none(), egui::Button::new("Обновить список")).clicked() { self.refresh_models(); }
-                    if self.model_request.is_some() { ui.spinner(); ui.label("Загрузка моделей…"); }
+                    if ui
+                        .add_enabled(
+                            self.model_request.is_none() && self.active.is_none(),
+                            egui::Button::new("Обновить список"),
+                        )
+                        .clicked()
+                    {
+                        self.refresh_models();
+                    }
+                    if self.model_request.is_some() {
+                        ui.spinner();
+                        ui.label("Загрузка моделей…");
+                    }
                 });
-                if let Some(error) = &self.model_error { ui.label(error); }
-                if self.active.is_some() { ui.label("Настройки доступны после завершения запроса."); }
+                if let Some(error) = &self.model_error {
+                    ui.label(error);
+                }
+                if self.active.is_some() {
+                    ui.label("Настройки доступны после завершения запроса.");
+                }
                 ui.add_enabled_ui(self.active.is_none(), |ui| {
                     ui.separator();
                     if ui.selectable_label(options.model.is_none(), "Автоматически (Codex)").clicked() { options = Options::default(); }
@@ -722,7 +800,7 @@ impl eframe::App for App {
                     });
                     if let Some(model) = self.models.iter().find(|m| options.model.as_ref() == Some(&m.id)) {
                         ui.separator();
-                        ui.label("Уровень рассуждений");
+                        ui.label(ui::section_title("Уровень рассуждений"));
                         if ui.selectable_label(options.effort.is_none(), format!("По умолчанию ({})", model.default_effort)).clicked() { options.effort = None; }
                         ui.horizontal_wrapped(|ui| {
                             for effort in &model.efforts {
@@ -733,39 +811,68 @@ impl eframe::App for App {
                         ui.label("Сохранённая модель не подтверждена текущим каталогом. Обновите список или выберите автоматический режим.");
                     }
                 });
-                if options != self.provider_options { self.save_model_options(options); }
+                if options != self.provider_options {
+                    self.save_model_options(options);
+                }
+                ui.add_space(12.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), design::CONTROL_SIZE),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui.add(ui::primary_button(ui, "Готово")).clicked() {
+                            open = false;
+                        }
+                    },
+                );
             });
-            self.model_picker = open;
+            self.model_picker = open && !dismissed;
         }
         if self.confirm_delete {
-            egui::Window::new("Удалить локальный чат?")
-                .collapsible(false)
-                .show(ctx, |ui| {
+            let dismissed = ui::dialog(
+                ctx,
+                "Удалить локальный чат?",
+                360.0,
+                |ui| {
                     ui.label("Это удалит только локальную копию, не историю провайдера.");
-                    ui.horizontal(|ui| {
-                        if ui.button("Отмена").clicked() {
-                            self.confirm_delete = false
-                        }
-                        if ui.button("Удалить").clicked() {
-                            if let Some(id) = self.selected {
-                                if let Err(e) = self.store.delete_chat(id) {
-                                    self.error = Some(e.to_string())
-                                } else {
-                                    self.selected = None;
-                                    self.current = None;
-                                    self.messages.clear();
-                                    self.prompt.clear();
-                                    self.drafts.remove(&id);
-                                    self.pending_attachments.clear();
-                                    self.attachment_drafts.remove(&id);
-                                    self.allow_write = false;
-                                    self.reload();
+                    ui.add_space(12.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), design::CONTROL_SIZE),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if ui
+                                .add(egui::Button::new(
+                                    egui::RichText::new("Удалить")
+                                        .color(ui.visuals().error_fg_color),
+                                ))
+                                .clicked()
+                            {
+                                if let Some(id) = self.selected {
+                                    if let Err(e) = self.store.delete_chat(id) {
+                                        self.error = Some(e.to_string())
+                                    } else {
+                                        self.selected = None;
+                                        self.current = None;
+                                        self.messages.clear();
+                                        self.prompt.clear();
+                                        self.drafts.remove(&id);
+                                        self.pending_attachments.clear();
+                                        self.attachment_drafts.remove(&id);
+                                        self.allow_write = false;
+                                        self.reload();
+                                    }
                                 }
+                                self.confirm_delete = false;
                             }
-                            self.confirm_delete = false;
-                        }
-                    });
-                });
+                            if ui.add(ui::primary_button(ui, "Отмена")).clicked() {
+                                self.confirm_delete = false;
+                            }
+                        },
+                    );
+                },
+            );
+            if dismissed {
+                self.confirm_delete = false;
+            }
         }
         if let Some(mut picker) = self.project_picker.take() {
             let mut keep = true;
@@ -774,178 +881,191 @@ impl eframe::App for App {
                 PickerPurpose::Attach(_) => "Добавить вложение",
                 PickerPurpose::Import => "Выберите conversations.json",
             };
-            egui::Window::new(title)
-                .collapsible(false)
-                .default_width(520.0)
-                .show(ctx, |ui| {
-                    if matches!(picker.purpose, PickerPurpose::Attach(_)) {
-                        ui.label("PNG/JPEG до 8 МБ, UTF-8 до 64 КБ. При отправке содержимое получит Codex.");
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button("Вверх").clicked() {
-                            if let Some(parent) = PathBuf::from(picker.path.trim()).parent() {
-                                picker.path = parent.display().to_string();
-                                picker.refresh();
-                            }
-                        }
-                        let edit = ui.add_sized(
-                            [(ui.available_width() - 90.0).max(100.0), 24.0],
-                            TextEdit::singleline(&mut picker.path),
-                        );
-                        if ui.button("Открыть").clicked()
-                            || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                        {
+            let dismissed = ui::dialog(ctx, title, 520.0, |ui| {
+                if matches!(picker.purpose, PickerPurpose::Attach(_)) {
+                    ui.label(
+                        "PNG/JPEG до 8 МБ, UTF-8 до 64 КБ. При отправке содержимое получит Codex.",
+                    );
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Вверх").clicked() {
+                        if let Some(parent) = PathBuf::from(picker.path.trim()).parent() {
+                            picker.path = parent.display().to_string();
                             picker.refresh();
                         }
-                    });
-                    if let Some(error) = &picker.error {
-                        ui.label(error);
                     }
-                    let mut next = None;
-                    egui::ScrollArea::vertical()
-                        .max_height(240.0)
-                        .show(ui, |ui| {
-                            for path in &picker.directories {
-                                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                                if ui.selectable_label(false, format!("{name}/")).clicked() {
-                                    next = Some(path.display().to_string());
-                                }
-                            }
-                            for path in &picker.files {
-                                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                                if ui.selectable_label(false, name).clicked() {
-                                    next = Some(path.display().to_string());
-                                }
-                            }
-                        });
-                    if let Some(path) = next {
-                        picker.path = path;
-                        if PathBuf::from(&picker.path).is_dir() { picker.refresh(); }
+                    let edit = ui.add_sized(
+                        [(ui.available_width() - 90.0).max(100.0), 24.0],
+                        TextEdit::singleline(&mut picker.path),
+                    );
+                    if ui.button("Открыть").clicked()
+                        || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        picker.refresh();
                     }
-                    ui.horizontal(|ui| {
-                        if ui.button("Отмена").clicked() {
-                            keep = false;
+                });
+                if let Some(error) = &picker.error {
+                    ui.label(error);
+                }
+                let mut next = None;
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        for path in &picker.directories {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            if ui.selectable_label(false, format!("{name}/")).clicked() {
+                                next = Some(path.display().to_string());
+                            }
                         }
-                        let path = PathBuf::from(picker.path.trim());
-                        let folder = matches!(picker.purpose, PickerPurpose::Project(_));
-                        if ui
-                            .add_enabled(
-                                path.is_absolute() && if folder { path.is_dir() } else { path.is_file() },
-                                egui::Button::new(if folder { "Выбрать папку" } else { "Выбрать файл" }),
-                            )
-                            .clicked()
-                        {
-                            match picker.purpose {
-                                PickerPurpose::Project(start_chat) => {
-                                    self.add_project_path(path, start_chat);
-                                    keep = false;
-                                }
-                                PickerPurpose::Attach(chat) => {
-                                    if self.selected != chat {
-                                        picker.error = Some("Чат изменился. Откройте выбор вложения заново.".into());
-                                    } else {
-                                        match self.add_attachment(&path) {
-                                            Ok(()) => keep = false,
-                                            Err(error) => picker.error = Some(error),
-                                        }
+                        for path in &picker.files {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            if ui.selectable_label(false, name).clicked() {
+                                next = Some(path.display().to_string());
+                            }
+                        }
+                    });
+                if let Some(path) = next {
+                    picker.path = path;
+                    if PathBuf::from(&picker.path).is_dir() {
+                        picker.refresh();
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Отмена").clicked() {
+                        keep = false;
+                    }
+                    let path = PathBuf::from(picker.path.trim());
+                    let folder = matches!(picker.purpose, PickerPurpose::Project(_));
+                    if ui
+                        .add_enabled(
+                            path.is_absolute()
+                                && if folder {
+                                    path.is_dir()
+                                } else {
+                                    path.is_file()
+                                },
+                            ui::primary_button(
+                                ui,
+                                if folder {
+                                    "Выбрать папку"
+                                } else {
+                                    "Выбрать файл"
+                                },
+                            ),
+                        )
+                        .clicked()
+                    {
+                        match picker.purpose {
+                            PickerPurpose::Project(start_chat) => {
+                                self.add_project_path(path, start_chat);
+                                keep = false;
+                            }
+                            PickerPurpose::Attach(chat) => {
+                                if self.selected != chat {
+                                    picker.error = Some(
+                                        "Чат изменился. Откройте выбор вложения заново.".into(),
+                                    );
+                                } else {
+                                    match self.add_attachment(&path) {
+                                        Ok(()) => keep = false,
+                                        Err(error) => picker.error = Some(error),
                                     }
                                 }
-                                PickerPurpose::Import => {
-                                    self.import_path = path.display().to_string();
-                                    keep = false;
-                                }
+                            }
+                            PickerPurpose::Import => {
+                                self.import_path = path.display().to_string();
+                                keep = false;
                             }
                         }
-                    });
+                    }
                 });
-            if keep {
+            });
+            if keep && !dismissed {
                 self.project_picker = Some(picker);
             }
         }
         if let Some((id, mut path)) = self.export_picker.take() {
             let mut keep = true;
-            egui::Window::new("Экспорт чата")
-                .collapsible(false)
-                .default_width(520.0)
-                .show(ctx, |ui| {
-                    ui.label(
-                        "Путь к новому Markdown-файлу. Существующие файлы не перезаписываются.",
-                    );
-                    ui.add(TextEdit::singleline(&mut path).desired_width(f32::INFINITY));
-                    ui.horizontal(|ui| {
-                        if ui.button("Отмена").clicked() {
-                            keep = false;
-                        }
-                        if ui.button("Сохранить Markdown").clicked() {
-                            use std::io::Write;
-                            let target = PathBuf::from(path.trim());
-                            let result = if !target.is_absolute()
-                                || !target
-                                    .extension()
-                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-                            {
-                                Err("Укажите абсолютный путь к файлу .md".into())
-                            } else {
-                                self.store
-                                    .export_markdown(id)
-                                    .map_err(|e| e.to_string())
-                                    .and_then(|md| {
-                                        std::fs::OpenOptions::new()
-                                            .write(true)
-                                            .create_new(true)
-                                            .open(&target)
-                                            .and_then(|mut file| file.write_all(md.as_bytes()))
-                                            .map_err(|e| e.to_string())
-                                    })
-                            };
-                            match result {
-                                Ok(()) => {
-                                    self.status = "Чат экспортирован".into();
-                                    self.error = None;
-                                    keep = false;
-                                }
-                                Err(e) => self.error = Some(e),
+            let dismissed = ui::dialog(ctx, "Экспорт чата", 520.0, |ui| {
+                ui.label("Путь к новому Markdown-файлу. Существующие файлы не перезаписываются.");
+                ui.add(TextEdit::singleline(&mut path).desired_width(f32::INFINITY));
+                ui.horizontal(|ui| {
+                    if ui.button("Отмена").clicked() {
+                        keep = false;
+                    }
+                    if ui
+                        .add(ui::primary_button(ui, "Сохранить Markdown"))
+                        .clicked()
+                    {
+                        use std::io::Write;
+                        let target = PathBuf::from(path.trim());
+                        let result = if !target.is_absolute()
+                            || !target
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                        {
+                            Err("Укажите абсолютный путь к файлу .md".into())
+                        } else {
+                            self.store
+                                .export_markdown(id)
+                                .map_err(|e| e.to_string())
+                                .and_then(|md| {
+                                    std::fs::OpenOptions::new()
+                                        .write(true)
+                                        .create_new(true)
+                                        .open(&target)
+                                        .and_then(|mut file| file.write_all(md.as_bytes()))
+                                        .map_err(|e| e.to_string())
+                                })
+                        };
+                        match result {
+                            Ok(()) => {
+                                self.status = "Чат экспортирован".into();
+                                self.error = None;
+                                keep = false;
                             }
+                            Err(e) => self.error = Some(e),
                         }
-                    });
-                    if let Some(error) = &self.error {
-                        ui.label(error);
                     }
                 });
-            if keep {
+                if let Some(error) = &self.error {
+                    ui.label(error);
+                }
+            });
+            if keep && !dismissed {
                 self.export_picker = Some((id, path));
             }
         }
         if let Some((id, mut title)) = self.rename.take() {
             let mut keep = true;
-            egui::Window::new("Переименовать чат")
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.text_edit_singleline(&mut title);
-                    ui.horizontal(|ui| {
-                        if ui.button("Отмена").clicked() {
-                            keep = false;
-                        }
-                        if ui
-                            .add_enabled(!title.trim().is_empty(), egui::Button::new("Сохранить"))
-                            .clicked()
-                        {
-                            match self.store.rename_chat(id, &title) {
-                                Ok(true) => {
-                                    keep = false;
-                                    self.reload();
-                                    if self.selected == Some(id) {
-                                        self.select(id);
-                                    }
+            let dismissed = ui::dialog(ctx, "Переименовать чат", 380.0, |ui| {
+                ui.text_edit_singleline(&mut title);
+                ui.horizontal(|ui| {
+                    if ui.button("Отмена").clicked() {
+                        keep = false;
+                    }
+                    if ui
+                        .add_enabled(
+                            !title.trim().is_empty(),
+                            ui::primary_button(ui, "Сохранить"),
+                        )
+                        .clicked()
+                    {
+                        match self.store.rename_chat(id, &title) {
+                            Ok(true) => {
+                                keep = false;
+                                self.reload();
+                                if self.selected == Some(id) {
+                                    self.select(id);
                                 }
-                                Ok(false) => self.error = Some("Чат не найден".into()),
-                                Err(e) => self.error = Some(e.to_string()),
                             }
+                            Ok(false) => self.error = Some("Чат не найден".into()),
+                            Err(e) => self.error = Some(e.to_string()),
                         }
-                    });
+                    }
                 });
-            if keep {
+            });
+            if keep && !dismissed {
                 self.rename = Some((id, title));
             }
         }

@@ -245,42 +245,63 @@ impl PlanUi {
         if !self.open {
             return None;
         }
-        let mut open = true;
         let mut create = None;
-        egui::Window::new("ChatGPT · Подписка").open(&mut open).collapsible(false).default_width(480.0).show(ctx, |ui| {
-            ui.label("Официальный Sign in with ChatGPT. Запросы используют разрешённую подписку; отдельный API-ключ не нужен. Лимиты и возможные кредиты определяет ChatGPT.");
-            ui.hyperlink_to("Управление лимитами подписки", "https://chatgpt.com/settings/usage");
-            ui.label("Это отдельные локальные чаты, не история сайта ChatGPT. Сейчас доступны текстовые сообщения и потоковые ответы; инструменты и вложения только в Codex.");
-            if let Err(error) = &self.client { ui.label(error); return; }
-            if let Some(error) = &self.error { ui.colored_label(ui.visuals().error_fg_color, error); }
+        let dismissed = super::ui::dialog(ctx, "ChatGPT · Подписка", 464.0, |ui| {
+            ui.label(super::ui::section_title("Подключение к ChatGPT"));
+            ui.label("Используйте подписку ChatGPT без отдельного API-ключа.");
+            ui.add_space(8.0);
+            if let Err(error) = &self.client {
+                ui.label(error);
+                return;
+            }
+            if let Some(error) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
             if self.busy() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(if self.login_cancel.is_some() { "Подтвердите вход в браузере" } else { "Подключение к OpenAI…" });
+                    ui.label(if self.login_cancel.is_some() {
+                        "Подтвердите вход в браузере"
+                    } else {
+                        "Подключение к OpenAI…"
+                    });
                     if let Some(flag) = &self.login_cancel {
-                        if ui.button("Отменить вход").clicked() { flag.store(true, Ordering::Relaxed); }
+                        if ui.button("Отменить вход").clicked() {
+                            flag.store(true, Ordering::Relaxed);
+                        }
                     }
                 });
             }
-            if active { ui.label("Дождитесь завершения текущего запроса."); }
+            if active {
+                ui.label("Дождитесь завершения текущего запроса.");
+            }
             ui.add_enabled_ui(!active && !self.busy(), |ui| {
-                ui.separator();
-                ui.heading("Аккаунты");
+                ui.label(super::ui::section_title("Аккаунты"));
                 let mut selection = self.selected.clone();
                 for account in &self.accounts {
                     let name = format!("{} · {}", account.label, if account.permitted { "Подписка разрешена" } else { "Требуется вход" });
                     if ui.selectable_label(selection.as_ref() == Some(&account.id), name).clicked() { selection = Some(account.id.clone()); }
                 }
                 if selection != self.selected { self.select(selection); if self.selected_permitted() { self.refresh(); } }
-                if ui.button(if self.accounts.is_empty() { "Continue with ChatGPT" } else { "Добавить другой аккаунт ChatGPT" }).clicked() { self.sign_in(ctx, None); }
+                if self.accounts.is_empty() {
+                    ui.label(egui::RichText::new("Войдите в браузере и подтвердите доступ к подписке.").weak());
+                    ui.add_space(8.0);
+                    if ui.add_sized([ui.available_width(), 36.0], super::ui::primary_button(ui, "Continue with ChatGPT")).clicked() {
+                        self.sign_in(ctx, None);
+                    }
+                    return;
+                }
+                if ui.button("Добавить другой аккаунт ChatGPT").clicked() { self.sign_in(ctx, None); }
                 if let Some(id) = self.selected.clone() {
                     ui.horizontal(|ui| {
                         if ui.button("Войти снова / разрешить подписку").clicked() { self.sign_in(ctx, Some(&id)); }
                         if self.selected_permitted() && ui.button("Выйти").clicked() { self.sign_out(); }
                     });
                 }
+                ui.add_space(12.0);
                 ui.separator();
-                ui.heading("Модели ChatGPT");
+                ui.add_space(8.0);
+                ui.label(super::ui::section_title("Модели ChatGPT"));
                 if ui.add_enabled(self.selected_permitted() && !self.busy(), egui::Button::new("Обновить каталог")).clicked() { self.refresh(); }
                 let mut model = self.model.clone();
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
@@ -295,13 +316,22 @@ impl PlanUi {
                     self.model = model;
                 }
                 let ready = self.selected.as_ref().is_some_and(|id| self.connection(id).is_some());
-                if ui.add_enabled(ready, egui::Button::new("Новый чат через подписку")).clicked() {
+                ui.add_space(8.0);
+                if ui.add_enabled(ready, super::ui::primary_button(ui, "Новый чат через подписку")).clicked() {
                     create = self.selected.clone();
                 }
                 if !ready { ui.label("Для нового чата войдите, разрешите использование подписки и выберите модель."); }
             });
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("Лимиты и кредиты определяет ChatGPT. Здесь создаются локальные текстовые чаты, а не история сайта. Инструменты и вложения пока доступны в Codex.").size(12.0).weak());
+            ui.hyperlink_to(
+                "Управление лимитами подписки",
+                "https://chatgpt.com/settings/usage",
+            );
         });
-        self.open = open && create.is_none();
+        self.open = !dismissed && create.is_none();
         create
     }
 }

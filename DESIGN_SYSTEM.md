@@ -1,4 +1,4 @@
-# Desktop design — iteration 1
+# Desktop design — iteration 2 (Apple-inspired native Windows refinement)
 
 Reference: user-provided ChatGPT/Codex Desktop screenshot (2026-11-28). No private screenshot or message content is stored in this repository.
 
@@ -11,3 +11,14 @@ Reference: user-provided ChatGPT/Codex Desktop screenshot (2026-11-28). No priva
 - Group projects by actual local workspace path; no invented project names, models or integrations. The inspector exposes actual local history, provider and the latest answer copy action. Archive conversations remain read-only.
 - Use a unified 32-point custom title bar: history toggle and File/View/Help on the left, minimize/restore/maximize/close on the right. The history icon uses the public SDK Sidebar SVG, at 20 points in the title bar and 18 elsewhere. Window controls have 44 × 32-point hit targets and 16-point public SDK icons; the close button has a red hover state. Free title-bar space supports dragging and double-click maximize/restore; a 5-point edge zone supports native resizing in eight directions. Windows Snap Layout hover is not implemented. Font choice remains preliminary.
 - Remaining: rich Markdown/code rendering, attachment actions, model controls, real MCP tool activities, full project management, design review at additional window sizes and DPI settings.
+
+## Apple-inspired refinement (supersedes the geometry and palette values above)
+
+Sources: Apple [Get to know the new design system](https://developer.apple.com/videos/play/wwdc2025/356/), [Modernize your AppKit app](https://developer.apple.com/videos/play/wwdc2026/289/), [Split views](https://developer.apple.com/design/human-interface-guidelines/split-views) and [Focus and selection](https://developer.apple.com/design/human-interface-guidelines/focus-and-selection/).
+
+- Shared Rust geometry in apps/desktop/src/design.rs: 4-point spacing unit, 16-point gutters, 20-point workspace radius, 6-point right/bottom margins, 24-point dialog and composer radii, 20-point message bubbles, 32-point history rows and icon targets. Inner radii derive from parent radius minus inset with a minimum; composer action is exactly 32 × 32 with radius 16. These are project-specific values, not Apple platform constants.
+- Keep native Windows title-bar controls, Segoe UI with semibold system font when available, and licensed OpenAI SVG icons. Use solid, theme-aware surfaces and restrained shadow, not imitation macOS chrome or actual Liquid Glass.
+- Selected chat has a tinted surface and semibold text; measure label width with actual font layout. Project chats appear once; standalone/archive chats have their own group, and search results form a flat list.
+- Inspector is reserved separately from the conversation width at every size; it hides when available workspace is below 920 points. Central conversation remains capped at 704 points. Header reserves space for trailing actions.
+- Shared centered modal with dimmed backdrop, compact content-driven sizing, bounded scroll, close affordance and Escape dismissal. Clear primary action, safe cancellation for destructive operations. Subscription setup hides irrelevant controls until an account exists; disclosures about plan limits remain visible.
+- Verified ordinary and maximized windows, both palettes, search and modal entry points in the installed app. Geometry tests cover widths 320–2200 points. Physical narrow-window resize and additional DPI configurations remain open; full visual acceptance is pending.
