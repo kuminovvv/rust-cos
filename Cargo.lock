@@ -3086,6 +3086,7 @@ dependencies = [
  "resvg",
  "rust-cos-core",
  "serde_json",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 mod attachment_ui;
+mod automation;
 mod design;
 mod desktop_tools;
 mod desktop_ui;

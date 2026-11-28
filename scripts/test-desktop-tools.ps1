@@ -45,16 +45,18 @@ try {
     $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true
+    $info.StandardOutputEncoding = [System.Text.Encoding]::UTF8
     $server = [System.Diagnostics.Process]::Start($info)
     $script:id = 0
     function Send-Rpc([string]$method, [hashtable]$params) {
         $script:id++
         $request = @{jsonrpc='2.0';id=$script:id;method=$method;params=$params} | ConvertTo-Json -Depth 12 -Compress
-        $server.StandardInput.WriteLine($request)
-        $server.StandardInput.Flush()
+        $encoded = [System.Text.Encoding]::UTF8.GetBytes($request + "`n")
+        $server.StandardInput.BaseStream.Write($encoded, 0, $encoded.Length)
+        $server.StandardInput.BaseStream.Flush()
         $task = $server.StandardOutput.ReadLineAsync()
         if (!$task.Wait(12000)) { throw "MCP response timeout: $method" }
-        if (!$task.Result) { throw 'MCP server exited' }
+        if (!$task.Result) { $server.WaitForExit(2000) | Out-Null; throw "MCP server exited during $method, code $($server.ExitCode)" }
         $response = $task.Result | ConvertFrom-Json
         if ($response.id -ne $script:id -or $response.error) { throw "Unexpected response: $method" }
         return $response.result
@@ -67,7 +69,7 @@ try {
     $server.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
     $server.StandardInput.Flush()
     $tools = Send-Rpc 'tools/list' @{}
-    if (($tools.tools | Measure-Object).Count -ne 6) { throw 'Unexpected tool count' }
+    if (($tools.tools | Measure-Object).Count -ne 9) { throw 'Unexpected tool count' }
     $target = $null
     for ($i=0; $i -lt 30 -and !$target; $i++) {
         $list = Invoke-Tool 'list_windows' @{}
@@ -123,6 +125,33 @@ try {
     Start-Sleep -Milliseconds 150
     Assert-Color 'red'
     Write-Output 'PASS: native edit received exact synthetic text'
+    $inventory = Invoke-Tool 'list_elements' $identity
+    if ($inventory.isError) { throw ('UI Automation inventory failed: ' + $inventory.content[0].text) }
+    $elements = @($inventory.content[0].text | ConvertFrom-Json)
+    $uiaButton = @($elements | Where-Object { $_.kind -eq 'button' -and $_.name -ceq 'Test action' })
+    $uiaEdit = @($elements | Where-Object { $_.kind -eq 'edit' })
+    if ($uiaButton.Count -ne 1 -or $uiaEdit.Count -ne 1) { throw "Expected one fixture button and one non-password edit; got $($uiaButton.Count) / $($uiaEdit.Count)" }
+    Write-Output 'PASS: UI Automation discovered button and non-password edit'
+    # Convert the deserialized snapshot to a hashtable and alter its metadata.
+    $stale = @{}
+    foreach ($prop in $uiaButton[0].PSObject.Properties) { $stale[$prop.Name] = $prop.Value }
+    $stale.name = 'Changed button'
+    $denied = Invoke-Tool 'invoke_element' ($identity + @{element=$stale})
+    if (!$denied.isError) { throw 'Stale UI Automation metadata accepted' }
+    Write-Output 'PASS: stale UI Automation metadata rejected'
+    $invoked = Invoke-Tool 'invoke_element' ($identity + @{element=$uiaButton[0]})
+    if ($invoked.isError) { throw ('UI Automation invoke failed: ' + $invoked.content[0].text) }
+    Start-Sleep -Milliseconds 150
+    Assert-Color 'blue'
+    Write-Output 'PASS: UI Automation button invoked'
+    # Reset the existing value first, then set the marker again to observe TextChanged.
+    $reset = Invoke-Tool 'set_element_text' ($identity + @{element=$uiaEdit[0];text='reset'})
+    if ($reset.isError) { throw ('UI Automation reset failed: ' + $reset.content[0].text) }
+    $set = Invoke-Tool 'set_element_text' ($identity + @{element=$uiaEdit[0];text='RUST_COS_INPUT'})
+    if ($set.isError) { throw ('UI Automation set failed: ' + $set.content[0].text) }
+    Start-Sleep -Milliseconds 150
+    Assert-Color 'red'
+    Write-Output 'PASS: UI Automation edit received exact replacement'
     $minimized = Invoke-Tool 'minimize_window' $identity
     if ($minimized.isError) { throw 'Minimize failed' }
     $afterMinimize = Invoke-Tool 'capture_window' $identity

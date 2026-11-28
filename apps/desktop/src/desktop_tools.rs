@@ -23,6 +23,9 @@ fn control_catalog() -> Value {
         ("minimize_window", "Minimize only the selected window.", json!({}), vec![]),
         ("click_control", "Invoke a standard button at client-relative physical pixel coordinates. Not global mouse input.", json!({"x":{"type":"integer"},"y":{"type":"integer"}}), vec!["x","y"]),
         ("insert_text", "Insert plain text into a standard editable non-password text control at client-relative physical pixel coordinates. No shortcuts or key sequences.", json!({"x":{"type":"integer"},"y":{"type":"integer"},"text":{"type":"string"}}), vec!["x","y","text"]),
+        ("list_elements", "List supported visible enabled button and edit controls in a selected window via UI Automation. No field values.", json!({}), vec![]),
+        ("invoke_element", "Invoke one previously listed UI Automation button, with exact returned metadata.", json!({"element":{"type":"object"}}), vec!["element"]),
+        ("set_element_text", "Replace text in one previously listed UI Automation editable non-password field.", json!({"element":{"type":"object"},"text":{"type":"string"}}), vec!["element","text"]),
     ] {
         let mut properties = json!({"handle":{"type":"string"},"pid":{"type":"integer"},"title":{"type":"string"}});
         properties.as_object_mut().unwrap().extend(extras.as_object().unwrap().clone());
@@ -36,7 +39,9 @@ fn control_catalog() -> Value {
 fn control_call(name: &str, value: &Value) -> Result<Value, String> {
     let args = value.as_object().ok_or("Аргументы должны быть объектом")?;
     let expected = match name {
-        "activate_window" | "minimize_window" => 3,
+        "activate_window" | "minimize_window" | "list_elements" => 3,
+        "invoke_element" => 4,
+        "set_element_text" => 5,
         "click_control" => 5,
         "insert_text" => 6,
         _ => return call(name, value),
@@ -62,6 +67,38 @@ fn control_call(name: &str, value: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty() && s.len() <= 4096)
         .ok_or("Некорректный заголовок")?;
+    if matches!(
+        name,
+        "list_elements" | "invoke_element" | "set_element_text"
+    ) {
+        let expected = if name == "list_elements" {
+            None
+        } else {
+            Some(
+                args.get("element")
+                    .filter(|v| v.is_object() && v.to_string().len() <= 4096)
+                    .ok_or("Некорректный элемент")?,
+            )
+        };
+        let text = if name == "set_element_text" {
+            Some(
+                args.get("text")
+                    .and_then(Value::as_str)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.encode_utf16().count() <= 1024
+                            && !s.chars().any(char::is_control)
+                    })
+                    .ok_or("Некорректный текст")?,
+            )
+        } else {
+            None
+        };
+        let recheck = || platform::check_target(handle, pid, title);
+        recheck()?;
+        let result = super::automation::run(handle, pid, expected, text, recheck)?;
+        return Ok(text_result(result.to_string(), false));
+    }
     let action = match name {
         "activate_window" => Action::Activate,
         "minimize_window" => Action::Minimize,
@@ -491,6 +528,9 @@ mod platform {
         }
         Ok(())
     }
+    pub fn check_target(handle: usize, pid: u32, title: &str) -> Result<(), String> {
+        check(handle as HWND, pid, title)
+    }
     pub fn capture(handle: usize, pid: u32, title: &str) -> Result<image::DynamicImage, String> {
         let hwnd = handle as HWND;
         check(hwnd, pid, title)?;
@@ -583,6 +623,9 @@ mod platform {
 mod platform {
     use super::*;
     pub fn init() {}
+    pub fn check_target(_: usize, _: u32, _: &str) -> Result<(), String> {
+        Err("Доступно только в Windows".into())
+    }
     pub fn list() -> Result<Vec<Value>, String> {
         Err("Доступно только в Windows".into())
     }
@@ -600,7 +643,7 @@ mod tests {
     #[test]
     fn desktop_catalog_and_validation() {
         assert_eq!(catalog().as_array().unwrap().len(), 2);
-        assert_eq!(control_catalog().as_array().unwrap().len(), 6);
+        assert_eq!(control_catalog().as_array().unwrap().len(), 9);
         assert!(control_call(
             "insert_text",
             &json!({"handle":"0x1","pid":1,"title":"t","x":1,"y":1,"text":"a\nb"})

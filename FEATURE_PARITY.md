@@ -12,7 +12,7 @@ MIT license, third-party notices apply to reused components. No upstream source 
 | Compact/Resume | src/main/session/handoff.ts, continuation.ts | planned |
 | Workers and task plan | README, src/main/mcp/plan-tool.ts | planned |
 | Projects, model controls, permissions | README, docs/setup.md | persistent project catalog, scoped read/write toggle, dynamic Codex model catalog and reasoning controls |
-| Windows desktop tools | src/main/mcp/tools-desktop-windows.ts | built-in stdio inventory, targeted capture, minimize, standard button invocation and plain text insertion verified on synthetic window; activation request implemented but refused in test; global input, launch, broader UI Automation and agent access pending |
+| Windows desktop tools | src/main/mcp/tools-desktop-windows.ts | built-in stdio inventory, targeted capture, minimize, coordinate actions, UI Automation button/edit discovery and actions, manual executable launch verified on synthetic windows; activation request implemented but refused in test; global input, broader UI Automation patterns and agent access pending |
 | Browser control | src/main/mcp/tools-browser.ts | planned |
 | Notifications, skills, plugins, pets, localization | README | inventory pending |
 | Local control API | docs/setup.md | planned |

@@ -18,6 +18,10 @@ pub struct DesktopUi {
     y: i32,
     input: String,
     status: Option<String>,
+    elements: Vec<Value>,
+    element_selected: Option<usize>,
+    element_text: String,
+    launch_path: String,
 }
 impl DesktopUi {
     pub fn busy(&self) -> bool {
@@ -35,6 +39,10 @@ impl DesktopUi {
         self.loaded = false;
         self.input.clear();
         self.status = None;
+        self.elements.clear();
+        self.element_selected = None;
+        self.element_text.clear();
+        self.launch_path.clear();
     }
     fn start(&mut self, operation: &str, arguments: Value) {
         if self.busy() {
@@ -45,6 +53,11 @@ impl DesktopUi {
         self.operation = operation.into();
         self.status = None;
         self.discard = false;
+        if operation != "capture_window" {
+            self.elements.clear();
+            self.element_selected = None;
+            self.element_text.clear();
+        }
         match std::env::current_exe() {
             Ok(exe) => {
                 self.job = Some(mcp::start(
@@ -115,6 +128,17 @@ impl DesktopUi {
                         }
                         _ => self.error = Some("Некорректный список окон".into()),
                     }
+                } else if self.operation == "list_elements" {
+                    match value["content"][0]["text"]
+                        .as_str()
+                        .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+                    {
+                        Some(elements) if elements.len() <= 64 => {
+                            self.status = Some(format!("Доступно элементов: {}", elements.len()));
+                            self.elements = elements;
+                        }
+                        _ => self.error = Some("Некорректный список элементов".into()),
+                    }
                 } else {
                     self.status = Some("Windows приняла действие. Обновите список или снимок для проверки результата.".into());
                     if let Some(window) = self.selected.and_then(|i| self.windows.get_mut(i)) {
@@ -142,6 +166,18 @@ impl DesktopUi {
     pub fn show(&mut self, ui: &mut Ui, blocked: bool) {
         ui.label(RichText::new("Список окон и снимки остаются в этом окне настроек. Они не сохраняются в истории и не передаются модели.").size(13.0).color(super::ui::settings_muted(ui)));
         ui.add_space(8.0);
+        ui.collapsing("Запуск приложения", |ui| {
+            ui.label("Укажите полный путь к доверенному локальному .exe. Запуск без аргументов, оболочки и повышения прав.");
+            ui.add_enabled_ui(!blocked && !self.busy() && cfg!(windows), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.launch_path).hint_text("C:\\Program Files\\...\\app.exe").desired_width(f32::INFINITY));
+                if ui.add_enabled(!self.launch_path.trim().is_empty(), egui::Button::new("Запустить приложение")).clicked() {
+                    match launch_exe(self.launch_path.trim()) {
+                        Ok(pid) => { self.status = Some(format!("Процесс запущен (PID {pid}). Обновите список окон.")); self.error = None; }
+                        Err(e) => { self.error = Some(e); self.status = None; }
+                    }
+                }
+            });
+        });
         if ui
             .add_enabled(
                 !blocked && !self.busy() && cfg!(windows),
@@ -190,6 +226,9 @@ impl DesktopUi {
                     self.error = None;
                     self.input.clear();
                     self.status = None;
+                    self.elements.clear();
+                    self.element_selected = None;
+                    self.element_text.clear();
                 }
             }
         }
@@ -230,6 +269,79 @@ impl DesktopUi {
                 }
             });
             ui.add_space(8.0);
+            ui.label(super::ui::section_title("Элементы интерфейса"));
+            ui.label("UI Automation: доступные кнопки и поля ввода без чтения их значений.");
+            if ui
+                .add_enabled(
+                    !blocked && !self.busy() && !minimized,
+                    egui::Button::new("Получить элементы"),
+                )
+                .clicked()
+            {
+                self.start("list_elements", arguments.clone());
+            }
+            for (i, element) in self.elements.iter().enumerate() {
+                let name = element["name"].as_str().unwrap_or("Элемент");
+                let kind = if element["kind"] == "button" {
+                    "Кнопка"
+                } else {
+                    "Поле"
+                };
+                let id = element["automation_id"].as_str().unwrap_or("");
+                let label = if id.is_empty() {
+                    format!("{kind} · {name} · {}", i + 1)
+                } else {
+                    format!("{kind} · {name} · {id}")
+                };
+                if ui
+                    .add_enabled(
+                        !blocked && !self.busy() && !minimized,
+                        egui::Button::new(label)
+                            .selected(self.element_selected == Some(i))
+                            .wrap(),
+                    )
+                    .clicked()
+                {
+                    self.element_selected = Some(i);
+                    self.element_text.clear();
+                }
+            }
+            if let Some(element) = self
+                .element_selected
+                .and_then(|i| self.elements.get(i))
+                .cloned()
+            {
+                let mut args = arguments.clone();
+                args["element"] = element.clone();
+                if element["kind"] == "button" {
+                    if ui
+                        .add_enabled(
+                            !blocked && !self.busy() && !minimized,
+                            egui::Button::new("Выполнить выбранную кнопку"),
+                        )
+                        .clicked()
+                    {
+                        self.start("invoke_element", args);
+                    }
+                } else if element["kind"] == "edit" {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.element_text)
+                            .hint_text("Новое значение (заменит текст)")
+                            .desired_width(f32::INFINITY)
+                            .char_limit(1024),
+                    );
+                    if ui
+                        .add_enabled(
+                            !blocked && !self.busy() && !minimized && !self.element_text.is_empty(),
+                            egui::Button::new("Заменить текст поля"),
+                        )
+                        .clicked()
+                    {
+                        args["text"] = json!(self.element_text);
+                        self.start("set_element_text", args);
+                    }
+                }
+            }
             ui.collapsing("Действия с элементами окна", |ui| {
                 ui.label("Координаты в физических пикселях от левого верхнего угла клиентской области (без заголовка и рамки). Поддерживаются стандартные кнопки и текстовые поля Windows, не глобальная мышь или клавиатура.");
                 ui.add_enabled_ui(!blocked && !self.busy() && !minimized, |ui| {
@@ -266,5 +378,51 @@ impl DesktopUi {
                 self.preview = None;
             }
         }
+    }
+}
+
+fn launch_exe(raw: &str) -> Result<u32, String> {
+    use std::path::Path;
+    let path = Path::new(raw);
+    if !cfg!(windows)
+        || !path.is_absolute()
+        || !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    {
+        return Err("Укажите полный путь к локальному .exe".into());
+    }
+    let path = path
+        .canonicalize()
+        .map_err(|_| "Исполняемый файл не найден")?;
+    if !path.is_file()
+        || !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    {
+        return Err("Нужен существующий исполняемый файл .exe".into());
+    }
+    // Use the executable directly; no shell or command-line interpretation.
+    // Do not run as part of the temporary MCP process tree.
+    let mut command = std::process::Command::new(&path);
+    command.current_dir(path.parent().ok_or("Нет рабочей папки")?);
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+        .spawn()
+        .map(|child| child.id())
+        .map_err(|_| "Windows не смогла запустить приложение".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn launch_rejects_relative_and_non_executable_paths() {
+        assert!(launch_exe("notepad.exe").is_err());
+        assert!(launch_exe("C:\\test.cmd").is_err());
+        assert!(launch_exe("C:\\nonexistent-rust-cos-file.exe").is_err());
     }
 }
