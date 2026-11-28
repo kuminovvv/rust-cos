@@ -1,0 +1,866 @@
+use super::App;
+use eframe::egui::{
+    self, Align, Align2, Button, Color32, Context, FontData, FontDefinitions, FontFamily, FontId,
+    Frame, Layout, Rect, RichText, ScrollArea, Stroke, TextEdit, TextStyle, Ui, Vec2,
+};
+use std::{collections::BTreeMap, path::Path, sync::atomic::Ordering};
+
+#[derive(Clone, Copy)]
+struct Palette {
+    canvas: Color32,
+    sidebar: Color32,
+    surface: Color32,
+    composer: Color32,
+    hover: Color32,
+    border: Color32,
+    text: Color32,
+    muted: Color32,
+    accent: Color32,
+    bubble: Color32,
+}
+fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+impl Palette {
+    fn new(dark: bool) -> Self {
+        if dark {
+            Self {
+                canvas: rgb(24, 24, 24),
+                sidebar: rgb(28, 28, 28),
+                surface: rgb(44, 44, 44),
+                composer: rgb(52, 52, 52),
+                hover: rgb(46, 46, 46),
+                border: rgb(38, 38, 38),
+                text: rgb(235, 235, 235),
+                muted: rgb(151, 151, 151),
+                accent: rgb(48, 114, 211),
+                bubble: rgb(23, 62, 118),
+            }
+        } else {
+            Self {
+                canvas: rgb(255, 255, 255),
+                sidebar: rgb(247, 247, 247),
+                surface: rgb(242, 242, 242),
+                composer: rgb(247, 247, 247),
+                hover: rgb(232, 232, 232),
+                border: rgb(225, 225, 225),
+                text: rgb(31, 31, 31),
+                muted: rgb(105, 105, 105),
+                accent: rgb(37, 99, 205),
+                bubble: rgb(223, 235, 253),
+            }
+        }
+    }
+}
+
+pub fn configure_fonts(ctx: &Context) {
+    let Some(windows) = std::env::var_os("WINDIR") else {
+        return;
+    };
+    let fonts_dir = std::path::PathBuf::from(windows).join("Fonts");
+    let mut fonts = FontDefinitions::default();
+    if let Ok(bytes) = std::fs::read(fonts_dir.join("segoeui.ttf")) {
+        fonts
+            .font_data
+            .insert("segoe".into(), FontData::from_owned(bytes).into());
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "segoe".into());
+    }
+    if let Ok(bytes) = std::fs::read(fonts_dir.join("seguisym.ttf")) {
+        fonts
+            .font_data
+            .insert("symbols".into(), FontData::from_owned(bytes).into());
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .push("symbols".into());
+    }
+    ctx.set_fonts(fonts);
+}
+
+pub fn configure_style(ctx: &Context, dark: bool) {
+    let p = Palette::new(dark);
+    let mut s = (*ctx.style()).clone();
+    s.visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    s.visuals.panel_fill = p.canvas;
+    s.visuals.window_fill = p.surface;
+    s.visuals.window_stroke = Stroke::new(1.0_f32, p.border);
+    s.visuals.window_corner_radius = egui::CornerRadius::same(14);
+    s.visuals.extreme_bg_color = p.sidebar;
+    s.visuals.faint_bg_color = p.surface;
+    s.visuals.override_text_color = Some(p.text);
+    s.visuals.selection.bg_fill = p.bubble;
+    s.visuals.selection.stroke = Stroke::new(1.0_f32, p.text);
+    for v in [
+        &mut s.visuals.widgets.inactive,
+        &mut s.visuals.widgets.hovered,
+        &mut s.visuals.widgets.active,
+        &mut s.visuals.widgets.open,
+    ] {
+        v.bg_stroke = Stroke::NONE;
+        v.corner_radius = egui::CornerRadius::same(7);
+        v.expansion = 0.0;
+        v.fg_stroke = Stroke::new(1.0_f32, p.text);
+    }
+    s.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    s.visuals.widgets.inactive.bg_fill = p.surface;
+    s.visuals.widgets.hovered.weak_bg_fill = p.hover;
+    s.visuals.widgets.hovered.bg_fill = p.hover;
+    s.visuals.widgets.active.weak_bg_fill = p.hover;
+    s.visuals.widgets.active.bg_fill = p.hover;
+    s.spacing.item_spacing = Vec2::new(6.0, 4.0);
+    s.spacing.button_padding = Vec2::new(9.0, 5.0);
+    s.spacing.interact_size = Vec2::new(32.0, 28.0);
+    s.spacing.scroll.bar_width = 5.0;
+    s.spacing.scroll.floating = true;
+    s.text_styles
+        .insert(TextStyle::Body, FontId::proportional(14.0));
+    s.text_styles
+        .insert(TextStyle::Button, FontId::proportional(13.0));
+    s.text_styles
+        .insert(TextStyle::Small, FontId::proportional(12.0));
+    s.text_styles
+        .insert(TextStyle::Heading, FontId::proportional(21.0));
+    ctx.set_style(s);
+}
+
+fn icon(ui: &mut Ui, glyph: &str, tip: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(32.0), egui::Sense::click());
+    let p = Palette::new(ui.visuals().dark_mode);
+    let painter = ui.painter();
+    if response.hovered() || response.has_focus() {
+        painter.rect_filled(rect, 7.0, p.hover);
+    }
+    let c = rect.center();
+    let color = if response.hovered() { p.text } else { p.muted };
+    let stroke = Stroke::new(1.4_f32, color);
+    let pos = |x: f32, y: f32| c + Vec2::new(x, y);
+    let line = |a: (f32, f32), b: (f32, f32)| {
+        painter.line_segment([pos(a.0, a.1), pos(b.0, b.1)], stroke);
+    };
+    let outline = |x: f32, y: f32, w: f32, h: f32, r: f32| {
+        painter.rect_stroke(
+            Rect::from_min_size(pos(x, y), Vec2::new(w, h)),
+            r,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+    };
+    match glyph {
+        "＋" => {
+            line((-6.0, 0.0), (6.0, 0.0));
+            line((0.0, -6.0), (0.0, 6.0));
+        }
+        "⌕" => {
+            painter.circle_stroke(pos(-1.5, -1.5), 4.5, stroke);
+            line((2.0, 2.0), (6.5, 6.5));
+        }
+        "⌂" => {
+            line((-7.0, -1.0), (0.0, -7.0));
+            line((0.0, -7.0), (7.0, -1.0));
+            line((-5.5, -2.0), (-5.5, 6.0));
+            line((5.5, -2.0), (5.5, 6.0));
+            line((-5.5, 6.0), (-1.8, 6.0));
+            line((5.5, 6.0), (1.8, 6.0));
+            line((-1.8, 6.0), (-1.8, 1.5));
+            line((1.8, 6.0), (1.8, 1.5));
+            line((-1.8, 1.5), (1.8, 1.5));
+        }
+        "◫" => {
+            outline(-7.0, -6.0, 14.0, 12.0, 2.0);
+            line((-2.0, -5.0), (-2.0, 5.0));
+        }
+        "‹" => {
+            line((2.0, -5.0), (-3.0, 0.0));
+            line((-3.0, 0.0), (2.0, 5.0));
+        }
+        "☰" => {
+            for y in [-4.5, 0.0, 4.5] {
+                line((-6.0, y), (6.0, y));
+            }
+        }
+        "▣" => {
+            outline(-6.5, -6.5, 10.0, 10.0, 2.0);
+            outline(-2.0, -2.0, 9.0, 9.0, 2.0);
+        }
+        "⚙" => {
+            painter.circle_stroke(c, 4.5, stroke);
+            painter.circle_stroke(c, 1.8, stroke);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let v = Vec2::new(a.cos(), a.sin());
+                painter.line_segment([c + v * 4.5, c + v * 7.0], stroke);
+            }
+        }
+        "☼" => {
+            painter.circle_stroke(c, 3.3, stroke);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let v = Vec2::new(a.cos(), a.sin());
+                painter.line_segment([c + v * 5.0, c + v * 7.0], stroke);
+            }
+        }
+        "☾" => {
+            painter.add(egui::Shape::line(
+                vec![
+                    pos(3.0, -6.0),
+                    pos(-2.0, -6.0),
+                    pos(-6.0, -2.0),
+                    pos(-6.0, 2.5),
+                    pos(-2.0, 6.0),
+                    pos(3.0, 6.0),
+                    pos(6.0, 3.0),
+                    pos(2.0, 2.0),
+                    pos(0.0, -1.5),
+                    pos(1.0, -4.5),
+                    pos(3.0, -6.0),
+                ],
+                stroke,
+            ));
+        }
+        _ => {
+            painter.text(
+                c,
+                Align2::CENTER_CENTER,
+                glyph,
+                FontId::proportional(17.0),
+                color,
+            );
+        }
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    response.on_hover_text(tip)
+}
+fn row(ui: &mut Ui, label: &str, selected: bool, indent: f32, p: Palette) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 29.0), egui::Sense::click());
+    if selected || response.hovered() {
+        ui.painter().rect_filled(rect, 7.0, p.hover);
+    }
+    let left = rect.left() + 10.0 + indent;
+    let max_chars = ((rect.right() - left - 10.0) / 7.0).max(3.0) as usize;
+    let shown = if label.chars().count() > max_chars {
+        format!(
+            "{}…",
+            label
+                .chars()
+                .take(max_chars.saturating_sub(1))
+                .collect::<String>()
+        )
+    } else {
+        label.to_owned()
+    };
+    ui.painter().with_clip_rect(rect.shrink(2.0)).text(
+        egui::pos2(left, rect.center().y),
+        Align2::LEFT_CENTER,
+        shown,
+        FontId::proportional(13.0),
+        p.text,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.on_hover_text(label)
+}
+fn caption(ui: &mut Ui, text: &str, p: Palette) {
+    ui.label(RichText::new(text).size(12.0).color(p.muted).strong());
+}
+fn region<R>(ui: &mut Ui, rect: Rect, f: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Min)),
+        |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(rect));
+            ui.set_width(rect.width());
+            f(ui)
+        },
+    )
+    .inner
+}
+fn project_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(path)
+        .to_owned()
+}
+
+impl App {
+    fn toggle_theme(&mut self, ctx: &Context) {
+        self.dark = !self.dark;
+        configure_style(ctx, self.dark);
+    }
+    pub(super) fn render_workspace(&mut self, ctx: &Context) {
+        let p = Palette::new(self.dark);
+        egui::TopBottomPanel::top("application_menu")
+            .exact_height(28.0)
+            .frame(
+                Frame::new()
+                    .fill(p.sidebar)
+                    .inner_margin(egui::Margin::symmetric(8, 0)),
+            )
+            .show(ctx, |ui| {
+                egui::menu::bar(ui, |ui| {
+                    if icon(ui, "◫", "Показать или скрыть историю").clicked()
+                    {
+                        self.sidebar = !self.sidebar
+                    }
+                    ui.menu_button("Файл", |ui| {
+                        if ui.button("Новый чат").clicked() {
+                            self.new_chat();
+                            ui.close_menu();
+                        }
+                        if ui.button("Настройки / импорт").clicked() {
+                            self.settings = true;
+                            ui.close_menu();
+                        }
+                        if ui.button("Выход").clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+                    ui.menu_button("Вид", |ui| {
+                        if ui.button("История").clicked() {
+                            self.sidebar = !self.sidebar;
+                            ui.close_menu();
+                        }
+                        if ui.button("Панель сведений").clicked() {
+                            self.inspector = !self.inspector;
+                            ui.close_menu();
+                        }
+                        if ui
+                            .button(if self.dark {
+                                "Светлая тема"
+                            } else {
+                                "Тёмная тема"
+                            })
+                            .clicked()
+                        {
+                            self.toggle_theme(ctx);
+                            ui.close_menu();
+                        }
+                    });
+                    ui.menu_button("Справка", |ui| {
+                        if ui.button("О проекте на GitHub").clicked() {
+                            ctx.open_url(egui::OpenUrl::new_tab(
+                                "https://github.com/kuminovvv/rust-cos",
+                            ));
+                            ui.close_menu();
+                        }
+                    });
+                });
+            });
+
+        egui::SidePanel::left("navigation_rail")
+            .exact_width(48.0)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(p.sidebar)
+                    .inner_margin(egui::Margin::same(7)),
+            )
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    if icon(ui, "⌂", "Чаты").clicked() {
+                        self.sidebar = true;
+                    }
+                    if icon(ui, "＋", "Новый чат").clicked() {
+                        self.new_chat();
+                    }
+                    if icon(ui, "⌕", "Поиск чатов").clicked() {
+                        self.sidebar = true;
+                        self.focus_search = true;
+                    }
+                    ui.add_space(6.0);
+                    ui.separator();
+                    if icon(ui, "◫", "Панель сведений").clicked() {
+                        self.inspector = !self.inspector;
+                    }
+                });
+                ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+                    if icon(ui, "⚙", "Настройки").clicked() {
+                        self.settings = true;
+                    }
+                    if icon(ui, if self.dark { "☼" } else { "☾" }, "Переключить тему").clicked()
+                    {
+                        self.toggle_theme(ctx);
+                    }
+                });
+            });
+        if self.sidebar {
+            egui::SidePanel::left("conversation_sidebar")
+                .resizable(true)
+                .default_width(234.0)
+                .width_range(190.0..=320.0)
+                .frame(
+                    Frame::new()
+                        .fill(p.sidebar)
+                        .inner_margin(egui::Margin::symmetric(8, 9)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Rust CoS").size(17.0).strong());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icon(ui, "⌕", "Поиск").clicked() {
+                                self.focus_search = true;
+                            }
+                            if icon(ui, "‹", "Свернуть историю").clicked() {
+                                self.sidebar = false;
+                            }
+                        });
+                    });
+                    ui.add_space(5.0);
+                    if row(ui, "✎  Новый чат", false, 0.0, p).clicked() {
+                        self.new_chat();
+                    }
+                    ui.add_space(6.0);
+                    let search = ui.add(
+                        TextEdit::singleline(&mut self.search)
+                            .hint_text("Поиск по чатам")
+                            .desired_width(f32::INFINITY),
+                    );
+                    if self.focus_search {
+                        search.request_focus();
+                        self.focus_search = false;
+                    }
+                    if search.changed() {
+                        self.reload();
+                    }
+                    ui.add_space(12.0);
+                    let mut groups: BTreeMap<&str, Vec<&rust_cos_core::Chat>> = BTreeMap::new();
+                    for chat in self
+                        .chats
+                        .iter()
+                        .filter(|c| !c.archive && !c.workspace.is_empty())
+                    {
+                        groups.entry(&chat.workspace).or_default().push(chat);
+                    }
+                    let mut choose = None;
+                    let mut new_workspace = None;
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .max_height((ui.available_height() - 28.0).max(60.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            caption(ui, "Проекты", p);
+                            if groups.is_empty() {
+                                ui.label(
+                                    RichText::new("Нет рабочих проектов")
+                                        .color(p.muted)
+                                        .size(12.0),
+                                );
+                            }
+                            for (path, chats) in groups {
+                                let name = project_name(path);
+                                let expanded = ui
+                                    .ctx()
+                                    .data(|d| {
+                                        d.get_temp::<bool>(egui::Id::new(("project_open", path)))
+                                    })
+                                    .unwrap_or(true);
+                                let id = egui::Id::new(("project_open", path));
+                                let response = row(
+                                    ui,
+                                    &format!("{}  ▱  {name}", if expanded { "⌄" } else { "›" }),
+                                    false,
+                                    0.0,
+                                    p,
+                                );
+                                if response.clicked() {
+                                    ui.ctx().data_mut(|d| d.insert_temp(id, !expanded));
+                                }
+                                response.context_menu(|ui| {
+                                    if ui.button("Новый чат в проекте").clicked() {
+                                        new_workspace = Some(path.to_owned());
+                                        ui.close_menu();
+                                    }
+                                });
+                                if expanded {
+                                    for chat in chats.iter().take(8) {
+                                        if row(
+                                            ui,
+                                            &chat.title,
+                                            self.selected == Some(chat.id),
+                                            14.0,
+                                            p,
+                                        )
+                                        .clicked()
+                                        {
+                                            choose = Some(chat.id);
+                                        }
+                                    }
+                                }
+                                ui.add_space(5.0);
+                            }
+                            ui.add_space(12.0);
+                            caption(ui, "Недавние", p);
+                            for chat in &self.chats {
+                                if row(
+                                    ui,
+                                    &chat.title,
+                                    self.selected == Some(chat.id)
+                                        && (chat.archive || chat.workspace.is_empty()),
+                                    0.0,
+                                    p,
+                                )
+                                .clicked()
+                                {
+                                    choose = Some(chat.id);
+                                }
+                            }
+                            if self.chats.is_empty() {
+                                ui.label(
+                                    RichText::new(if self.search.is_empty() {
+                                        "История пока пуста"
+                                    } else {
+                                        "Ничего не найдено"
+                                    })
+                                    .color(p.muted)
+                                    .size(12.0),
+                                );
+                            }
+                        });
+                    if let Some(id) = choose {
+                        self.select(id);
+                    }
+                    if let Some(path) = new_workspace {
+                        self.workspace = path;
+                        self.new_chat();
+                    }
+                    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                        ui.label(
+                            RichText::new("Локальное рабочее пространство")
+                                .size(11.0)
+                                .color(p.muted),
+                        );
+                    });
+                });
+        }
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(p.canvas))
+            .show(ctx, |ui| {
+                let available = ui.max_rect();
+                let title = self
+                    .current
+                    .as_ref()
+                    .map(|c| c.title.as_str())
+                    .unwrap_or("Новый чат");
+                let title = title.to_owned();
+                let top = Rect::from_min_max(
+                    available.min,
+                    egui::pos2(available.right(), available.top() + 46.0),
+                );
+                region(ui, top.shrink2(Vec2::new(12.0, 6.0)), |ui| {
+                    ui.horizontal(|ui| {
+                        if !self.sidebar && icon(ui, "☰", "Показать историю").clicked()
+                        {
+                            self.sidebar = true;
+                        }
+                        ui.label(RichText::new("▱").size(15.0).color(p.muted));
+                        ui.add(
+                            egui::Label::new(RichText::new(&title).size(13.0).strong()).truncate(),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icon(ui, "◫", "Сведения о чате").clicked() {
+                                self.inspector = !self.inspector;
+                            }
+                            ui.menu_button(RichText::new("···").size(17.0), |ui| {
+                                if ui.button("Настройки").clicked() {
+                                    self.settings = true;
+                                    ui.close_menu();
+                                }
+                                if self.selected.is_some()
+                                    && self.active.is_none()
+                                    && ui.button("Удалить локальный чат").clicked()
+                                {
+                                    self.confirm_delete = true;
+                                    ui.close_menu();
+                                }
+                            });
+                        });
+                    });
+                });
+                let content =
+                    Rect::from_min_max(egui::pos2(available.left(), top.bottom()), available.max);
+                let show_inspector = self.inspector && content.width() >= 930.0;
+                let inspector_width = 234.0;
+                let chat_area = if show_inspector && content.width() < 1180.0 {
+                    Rect::from_min_max(
+                        content.min,
+                        egui::pos2(content.right() - inspector_width - 12.0, content.bottom()),
+                    )
+                } else {
+                    content
+                };
+                let width = (chat_area.width() - 40.0).clamp(300.0, 704.0);
+                let left = chat_area.center().x - width / 2.0;
+                let archive = self.current.as_ref().is_some_and(|c| c.archive);
+                let composer_h = if archive { 44.0 } else { 104.0 };
+                let status_h = if self.error.is_some() { 44.0 } else { 24.0 };
+                let composer_bottom = content.bottom() - status_h - 10.0;
+                let composer = Rect::from_min_size(
+                    egui::pos2(left, composer_bottom - composer_h),
+                    Vec2::new(width, composer_h),
+                );
+                let history = Rect::from_min_max(
+                    egui::pos2(left, content.top() + 14.0),
+                    egui::pos2(left + width, composer.top() - 16.0),
+                );
+                region(ui, history, |ui| {
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            ui.set_width(width);
+                            if self.messages.is_empty() {
+                                ui.add_space((history.height() * 0.34).max(10.0));
+                                ui.vertical_centered(|ui| {
+                                    ui.label(RichText::new("Чем могу помочь?").size(28.0).strong());
+                                    ui.add_space(5.0);
+                                    ui.label(
+                                        RichText::new("Локальное пространство для работы с ИИ")
+                                            .size(13.0)
+                                            .color(p.muted),
+                                    );
+                                });
+                            }
+                            for msg in &self.messages {
+                                if msg.role == "user" {
+                                    ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                                        Frame::new()
+                                            .fill(p.bubble)
+                                            .corner_radius(20)
+                                            .inner_margin(egui::Margin::symmetric(15, 12))
+                                            .show(ui, |ui| {
+                                                ui.set_max_width(width * 0.70);
+                                                ui.with_layout(
+                                                    Layout::top_down(Align::Min),
+                                                    |ui| {
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&msg.content)
+                                                                    .size(14.0),
+                                                            )
+                                                            .wrap()
+                                                            .selectable(true),
+                                                        );
+                                                    },
+                                                );
+                                            });
+                                    });
+                                    ui.add_space(23.0);
+                                } else {
+                                    if msg.role == "note" {
+                                        ui.label(
+                                            RichText::new("Система").size(12.0).color(p.muted),
+                                        );
+                                    }
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&msg.content).size(14.0))
+                                            .wrap()
+                                            .selectable(true),
+                                    );
+                                    if icon(ui, "▣", "Копировать сообщение").clicked()
+                                    {
+                                        ctx.copy_text(msg.content.clone());
+                                    }
+                                    ui.add_space(19.0);
+                                }
+                            }
+                            if self
+                                .active
+                                .as_ref()
+                                .is_some_and(|(id, _)| Some(*id) == self.selected)
+                            {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(
+                                        RichText::new("Агент работает").color(p.muted).size(13.0),
+                                    );
+                                });
+                            }
+                        });
+                });
+                region(ui, composer, |ui| {
+                    if archive {
+                        ui.label(RichText::new("Архив ChatGPT · Только чтение").color(p.muted));
+                        return;
+                    }
+                    Frame::new()
+                        .fill(p.composer)
+                        .corner_radius(22)
+                        .inner_margin(egui::Margin::symmetric(13, 9))
+                        .show(ui, |ui| {
+                            ui.set_width(width - 26.0);
+                            let editor = ui.add_sized(
+                                [width - 26.0, 48.0],
+                                TextEdit::multiline(&mut self.prompt)
+                                    .hint_text("Работайте с Rust CoS")
+                                    .frame(false)
+                                    .desired_rows(2),
+                            );
+                            let submit = editor.has_focus()
+                                && ui
+                                    .input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Enter));
+                            ui.horizontal(|ui| {
+                                if icon(ui, "＋", "Рабочая папка и настройки").clicked()
+                                {
+                                    self.settings = true;
+                                }
+                                ui.menu_button(
+                                    RichText::new(if self.allow_write {
+                                        "Запись в папку"
+                                    } else {
+                                        "Только чтение"
+                                    })
+                                    .color(if self.allow_write {
+                                        rgb(229, 139, 83)
+                                    } else {
+                                        p.muted
+                                    })
+                                    .size(12.0),
+                                    |ui| {
+                                        if ui.button("Только чтение").clicked() {
+                                            self.allow_write = false;
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("Разрешить запись в рабочую папку").clicked()
+                                        {
+                                            self.allow_write = true;
+                                            ui.close_menu();
+                                        }
+                                    },
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if let Some((_, run)) = &self.active {
+                                        if ui
+                                            .add_sized(
+                                                [31.0, 31.0],
+                                                Button::new(
+                                                    RichText::new("■").color(Color32::WHITE),
+                                                )
+                                                .fill(p.accent)
+                                                .corner_radius(16),
+                                            )
+                                            .on_hover_text("Остановить")
+                                            .clicked()
+                                        {
+                                            run.cancel.store(true, Ordering::Relaxed);
+                                        }
+                                    } else {
+                                        let ready = !self.prompt.trim().is_empty();
+                                        if ui
+                                            .add_enabled(
+                                                ready,
+                                                Button::new(
+                                                    RichText::new("↑")
+                                                        .size(19.0)
+                                                        .color(Color32::WHITE),
+                                                )
+                                                .min_size(Vec2::splat(31.0))
+                                                .fill(p.accent)
+                                                .corner_radius(16),
+                                            )
+                                            .on_hover_text("Отправить · Ctrl+Enter")
+                                            .clicked()
+                                            || submit
+                                        {
+                                            self.send();
+                                        }
+                                    }
+                                    ui.label(RichText::new("Codex CLI").size(12.0).color(p.text));
+                                });
+                            });
+                        });
+                });
+                let status = Rect::from_min_max(
+                    egui::pos2(left, composer.bottom() + 4.0),
+                    egui::pos2(left + width, content.bottom()),
+                );
+                region(ui, status, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&self.status).color(p.muted).size(11.0));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new("История на устройстве")
+                                    .color(p.muted)
+                                    .size(11.0),
+                            );
+                        });
+                    });
+                    if let Some(e) = &self.error {
+                        ui.label(RichText::new(e).color(rgb(226, 115, 115)).size(12.0));
+                    }
+                });
+                if show_inspector {
+                    let dock = Rect::from_min_size(
+                        egui::pos2(
+                            content.right() - inspector_width - 12.0,
+                            content.top() + 10.0,
+                        ),
+                        Vec2::new(inspector_width, 236.0),
+                    );
+                    region(ui, dock, |ui| {
+                        Frame::new()
+                            .fill(p.surface)
+                            .corner_radius(16)
+                            .inner_margin(14)
+                            .show(ui, |ui| {
+                                ui.set_width(inspector_width - 28.0);
+                                caption(ui, "Результаты", p);
+                                if let Some(message) =
+                                    self.messages.iter().rev().find(|m| m.role == "assistant")
+                                {
+                                    if row(ui, "▣  Копировать ответ", false, 0.0, p).clicked()
+                                    {
+                                        ctx.copy_text(message.content.clone());
+                                    }
+                                } else {
+                                    ui.label(
+                                        RichText::new("Пока нет ответа").color(p.muted).size(12.0),
+                                    );
+                                }
+                                ui.add_space(12.0);
+                                caption(ui, "Источники", p);
+                                ui.label(
+                                    RichText::new(if archive {
+                                        "▤  Локальный архив ChatGPT"
+                                    } else {
+                                        "◉  Codex CLI"
+                                    })
+                                    .size(12.0),
+                                );
+                                ui.label(RichText::new("▤  Локальная история SQLite").size(12.0));
+                                if let Some(chat) = &self.current {
+                                    if !chat.workspace.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(format!(
+                                                    "▱  {}",
+                                                    project_name(&chat.workspace)
+                                                ))
+                                                .size(12.0),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(&chat.workspace);
+                                    }
+                                }
+                                ui.add_space(8.0);
+                                if row(ui, "Настройки подключения", false, 0.0, p).clicked()
+                                {
+                                    self.settings = true;
+                                }
+                            });
+                    });
+                }
+            });
+    }
+}

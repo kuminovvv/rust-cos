@@ -10,4 +10,6 @@ Accepted: 0% (0/15). In development: 00 Audit; preliminary native prototype and 
 - Official archive import handles visible text of current branches, deduplicated by account label and source ID.
 - Desktop identity recovered. Installed native window opened, accepted a test prompt, displayed a real answer (RUST_COS_UI_OK), returned to ready state, and restored both messages after closing and relaunching. Interactive smoke test passed; visual design acceptance remains open.
 
-Next: visually review and refine the native app, decide UI framework and supported regular ChatGPT provider route, complete parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.
+- Redesigned the native workspace from the user's ChatGPT/Codex Desktop reference: navigation rail, project grouping, compact history, bounded chat column, pinned composer, light/dark palettes, vector icons and optional inspector. Installed and checked both themes and sidebar collapse/restore; existing history retained. See DESIGN_SYSTEM.md. Design acceptance remains open.
+
+Next: user visual review, rich message rendering, decide final UI framework and supported regular ChatGPT provider route, complete parity matrix. The accepted percentage remains 0 until all stage-00 gates and user acceptance are met.

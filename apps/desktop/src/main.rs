@@ -1,23 +1,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use eframe::egui::{self, Align, Color32, Frame, Layout, RichText, ScrollArea, TextEdit, Vec2};
+use eframe::egui::{self, TextEdit};
 use rust_cos_core::{
     provider::{self, Event, Run},
     Chat, Message, Store,
 };
 use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
+mod ui;
 
 fn main() -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1120.0, 760.0])
-            .with_min_inner_size([720.0, 500.0]),
+            .with_inner_size([1440.0, 900.0])
+            .with_min_inner_size([760.0, 520.0]),
         ..Default::default()
     };
     eframe::run_native(
         "Rust CoS",
         opts,
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            ui::configure_fonts(&cc.egui_ctx);
+            ui::configure_style(&cc.egui_ctx, true);
             let dir = std::env::var_os("LOCALAPPDATA")
                 .map(PathBuf::from)
                 .unwrap_or_else(std::env::temp_dir)
@@ -33,6 +35,7 @@ struct App {
     store: Store,
     chats: Vec<Chat>,
     selected: Option<i64>,
+    current: Option<Chat>,
     messages: Vec<Message>,
     search: String,
     prompt: String,
@@ -41,6 +44,8 @@ struct App {
     active: Option<(i64, Run)>,
     dark: bool,
     sidebar: bool,
+    inspector: bool,
+    focus_search: bool,
     settings: bool,
     allow_write: bool,
     error: Option<String>,
@@ -55,6 +60,7 @@ impl App {
             store,
             chats: vec![],
             selected: None,
+            current: None,
             messages: vec![],
             search: String::new(),
             prompt: String::new(),
@@ -63,6 +69,8 @@ impl App {
             active: None,
             dark: true,
             sidebar: true,
+            inspector: true,
+            focus_search: false,
             settings: false,
             allow_write: false,
             error: None,
@@ -84,6 +92,11 @@ impl App {
     }
     fn select(&mut self, id: i64) {
         self.selected = Some(id);
+        self.current = self
+            .store
+            .chats("")
+            .ok()
+            .and_then(|v| v.into_iter().find(|c| c.id == id));
         self.confirm_delete = false;
         match self.store.messages(id) {
             Ok(v) => self.messages = v,
@@ -192,176 +205,9 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
         if self.active.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(80))
+            ctx.request_repaint_after(Duration::from_millis(80));
         }
-        let bg = if self.dark {
-            Color32::from_rgb(33, 33, 33)
-        } else {
-            Color32::WHITE
-        };
-        let side = if self.dark {
-            Color32::from_rgb(23, 23, 23)
-        } else {
-            Color32::from_rgb(247, 247, 247)
-        };
-        let bubble = if self.dark {
-            Color32::from_rgb(48, 48, 48)
-        } else {
-            Color32::from_rgb(241, 241, 241)
-        };
-        if self.sidebar {
-            egui::SidePanel::left("sidebar")
-                .resizable(true)
-                .default_width(258.0)
-                .frame(Frame::new().fill(side).inner_margin(12))
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.heading("Rust CoS");
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("◀").clicked() {
-                                self.sidebar = false
-                            }
-                        });
-                    });
-                    ui.add_space(18.0);
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 35.0],
-                            egui::Button::new("+  Новый чат"),
-                        )
-                        .clicked()
-                    {
-                        self.new_chat()
-                    }
-                    ui.add_space(8.0);
-                    if ui
-                        .add(TextEdit::singleline(&mut self.search).hint_text("Поиск по чатам"))
-                        .changed()
-                    {
-                        self.reload()
-                    }
-                    ui.add_space(16.0);
-                    ui.label(RichText::new("ИСТОРИЯ").weak().small());
-                    let mut open = None;
-                    ScrollArea::vertical()
-                        .max_height((ui.available_height() - 85.0).max(80.0))
-                        .show(ui, |ui| {
-                            for chat in &self.chats {
-                                if ui
-                                    .add_sized(
-                                        [ui.available_width(), 30.0],
-                                        egui::Button::new(&chat.title)
-                                            .selected(self.selected == Some(chat.id)),
-                                    )
-                                    .clicked()
-                                {
-                                    open = Some(chat.id)
-                                }
-                            }
-                        });
-                    if let Some(id) = open {
-                        self.select(id)
-                    }
-                    ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                        if ui.button("Настройки").clicked() {
-                            self.settings = true
-                        }
-                        ui.label(RichText::new("Локальный архив • v0.1.0").weak().small());
-                    });
-                });
-        }
-        egui::TopBottomPanel::top("top")
-            .frame(Frame::new().fill(bg).inner_margin(12))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if !self.sidebar && ui.button("▶").clicked() {
-                        self.sidebar = true
-                    }
-                    ui.label(RichText::new("Rust CoS").strong().size(17.0));
-                    ui.label(RichText::new(" /  Codex CLI (агент)").weak());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .button(if self.dark {
-                                "Светлая тема"
-                            } else {
-                                "Тёмная тема"
-                            })
-                            .clicked()
-                        {
-                            self.dark = !self.dark;
-                            ctx.set_visuals(if self.dark {
-                                egui::Visuals::dark()
-                            } else {
-                                egui::Visuals::light()
-                            })
-                        }
-                        if self.selected.is_some()
-                            && self.active.is_none()
-                            && ui.button("Удалить чат").clicked()
-                        {
-                            self.confirm_delete = true
-                        }
-                    });
-                });
-            });
-        egui::CentralPanel::default().frame(Frame::new().fill(bg).inner_margin(20)).show(ctx,|ui|{
-            let width=ui.available_width().min(760.0);
-            let space=((ui.available_width()-width)/2.0).max(0.0);
-            ui.horizontal(|ui|{
-                ui.add_space(space);
-                ui.allocate_ui_with_layout(Vec2::new(width,ui.available_height()),Layout::top_down(Align::Min),|ui|{
-                    ui.set_width(width);
-                    let height=(ui.available_height()-160.0).max(60.0);
-                    ScrollArea::vertical().stick_to_bottom(true).max_height(height).min_scrolled_height(height).show(ui,|ui|{
-                        if self.messages.is_empty(){
-                            ui.add_space(90.0);
-                            ui.vertical_centered(|ui|{
-                                ui.heading(RichText::new("Чем могу помочь?").size(30.0));
-                                ui.add_space(10.0);
-                                ui.label(RichText::new("Нативное рабочее пространство. История сохраняется на компьютере.").weak());
-                            });
-                        }
-                        for msg in &self.messages{
-                            if msg.role=="user" {
-                                ui.with_layout(Layout::right_to_left(Align::TOP),|ui|{
-                                    Frame::new().fill(bubble).corner_radius(16).inner_margin(13).show(ui,|ui|{
-                                        ui.set_max_width((width*0.74).max(100.0));
-                                        ui.label(RichText::new(&msg.content).size(15.0));
-                                    });
-                                });
-                            }else{
-                                ui.label(RichText::new(if msg.role=="note"{"Система"}else{"Ассистент"}).weak().small());
-                                ui.label(RichText::new(&msg.content).size(15.0));
-                                if ui.small_button("Копировать").clicked(){ctx.copy_text(msg.content.clone())}
-                            }
-                            ui.add_space(16.0);
-                        }
-                    });
-                    ui.add_space(8.0);
-                    let archive=self.chats.iter().any(|c|Some(c.id)==self.selected && c.archive);
-                    if archive {ui.label(RichText::new("Архив ChatGPT · Только чтение").weak());} else {Frame::new().fill(bubble).corner_radius(22).inner_margin(12).show(ui,|ui|{
-                        ui.set_width(width-24.0);
-                        let enter=ui.add(TextEdit::multiline(&mut self.prompt).desired_width(f32::INFINITY).desired_rows(3).hint_text("Напишите сообщение…").frame(false));
-                        let submit=enter.has_focus() && ui.input(|i|i.modifiers.ctrl && i.key_pressed(egui::Key::Enter));
-                        ui.horizontal(|ui|{
-                            ui.label(RichText::new(if self.allow_write{"Запись в рабочую папку"}else{"Только чтение"}).weak().small());
-                            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                                if let Some((_,run))=&self.active {
-                                    if ui.button("■ Остановить").clicked(){run.cancel.store(true,Ordering::Relaxed)}
-                                }else if ui.add_enabled(!self.prompt.trim().is_empty(),egui::Button::new("↑ Отправить")).clicked() || submit {self.send()}
-                            });
-                        });
-                    });}
-                    ui.horizontal(|ui|{
-                        ui.label(RichText::new(&self.status).weak().small());
-                        ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                            ui.label(RichText::new("Codex • лимиты аккаунта").weak().small());
-                        });
-                    });
-                    if let Some(e)=&self.error{ui.colored_label(Color32::LIGHT_RED,e);}
-                });
-            });
-        });
+        self.render_workspace(ctx);
         if self.settings {
             let mut open = true;
             egui::Window::new("Настройки").open(&mut open).collapsible(false).default_width(490.0).show(ctx,|ui|{
@@ -401,6 +247,7 @@ impl eframe::App for App {
                                     self.error = Some(e.to_string())
                                 } else {
                                     self.selected = None;
+                                    self.current = None;
                                     self.messages.clear();
                                     self.reload();
                                 }

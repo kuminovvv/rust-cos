@@ -13,6 +13,8 @@
 | Native GUI launch and accessibility inspection | PASS on retry after desktop identity recovered: installed executable opened, controls accessible |
 | End-to-end GUI conversation | PASS: typed synthetic prompt, clicked Send, received RUST_COS_UI_OK, status returned to ready |
 | Local history after restart | PASS: closed app, confirmed window absent, relaunched; user message and assistant answer restored |
-| Visual design acceptance | Pending detailed visual review |
+| Redesigned desktop UI | PASS: installed native build launched, screenshot inspected in dark and light mode, sidebar collapsed/restored, previous test conversation intact; user design acceptance pending |
+
+Redesign verification: cargo fmt, cargo clippy --workspace --all-targets --locked -- -D warnings, cargo test --workspace --locked (4 passed, 1 live ignored), cargo build --release --locked; installed executable hash matched release executable. The live provider test was not repeated for the UI-only changes.
 
 Remaining: visual design acceptance, GPUI comparison, ordinary ChatGPT integration, full feature parity, security and installer acceptance. No stage is marked accepted.

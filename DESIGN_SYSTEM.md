@@ -1,0 +1,10 @@
+# Desktop design — iteration 1
+
+Reference: user-provided ChatGPT/Codex Desktop screenshot (2026-11-28). No private screenshot or message content is stored in this repository.
+
+- Three-level workspace: 48-point navigation rail, 234-point resizable project/history sidebar, adaptive conversation canvas. A 234-point inspector appears on wide windows and is toggleable. The main chat column is capped at 704 points; the composer stays at the bottom.
+- Dark palette sampled from the reference: canvas #181818, sidebar #1C1C1C, selected row #2E2E2E, blue user message #173E76, composer #343434, inspector #2C2C2C. A separate light palette keeps the same layout.
+- Native Windows Segoe UI, read from the installed system font; fallback to egui fonts. Thin vector navigation icons, 29-point sidebar rows, 20-point user bubbles, 22-point composer, 16-point inspector.
+- Group projects by actual local workspace path; no invented project names, models or integrations. The inspector exposes actual local history, provider and the latest answer copy action. Archive conversations remain read-only.
+- Keep native window decorations for resizing and window controls. The application menu is a separate row in this iteration, unlike the reference. Font choice is preliminary; not yet a completed design-system acceptance.
+- Remaining: rich Markdown/code rendering, attachment actions, model controls, real MCP tool activities, full project management, design review at additional window sizes and DPI settings.
