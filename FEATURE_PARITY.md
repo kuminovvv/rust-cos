@@ -7,7 +7,7 @@ MIT license, third-party notices apply to reused components. No upstream source 
 | Browser extension | extension/manifest.json, extension/content.js | unresolved; regular ChatGPT integration is not a public automation API |
 | Local bridge | src/main/bridge.ts, bridge-ports.ts | planned |
 | MCP tools | src/main/mcp/tools-core.ts, tools-desktop-windows.ts, server.ts | planned |
-| Sessions | src/main/session/recorder.ts, read-model.ts, bookmarks.ts, markdown-export.ts | local history, import, search, rename, Markdown export and local attachment snapshots; bookmarks/branches, preview and attachment restoration UI pending |
+| Sessions | src/main/session/recorder.ts, read-model.ts, bookmarks.ts, markdown-export.ts | local history, import, search, rename, Markdown export, local attachment snapshots, text/image preview and byte-exact export; bookmarks/branches pending |
 | Goal/Loop | src/main/goal.ts, goal-review.ts, goal-reviewer.ts | planned |
 | Compact/Resume | src/main/session/handoff.ts, continuation.ts | planned |
 | Workers and task plan | README, src/main/mcp/plan-tool.ts | planned |

@@ -972,6 +972,8 @@ impl App {
                     egui::pos2(left, content.top() + GUTTER),
                     egui::pos2(left + width, composer.top() - GUTTER),
                 );
+                let mut saved_attachment = None;
+                let mut pending_preview = None;
                 region(ui, history, |ui| {
                     ScrollArea::vertical()
                         .auto_shrink([false, false])
@@ -1017,17 +1019,29 @@ impl App {
                                                                 ui.add(super::icons::image(
                                                                     ui, "file-02", 16.0, p.muted,
                                                                 ));
-                                                                ui.label(
-                                                                    RichText::new(format!(
-                                                                        "{} · {} КБ",
-                                                                        attachment.name,
-                                                                        attachment
-                                                                            .bytes
-                                                                            .div_ceil(1024)
-                                                                    ))
-                                                                    .size(12.0)
-                                                                    .color(p.muted),
-                                                                );
+                                                                if ui
+                                                                    .add(
+                                                                        Button::new(
+                                                                            RichText::new(format!(
+                                                                                "{} · {} КБ",
+                                                                                attachment.name,
+                                                                                attachment
+                                                                                    .bytes
+                                                                                    .div_ceil(1024)
+                                                                            ))
+                                                                            .size(12.0)
+                                                                            .color(p.muted),
+                                                                        )
+                                                                        .frame(false),
+                                                                    )
+                                                                    .on_hover_text(
+                                                                        "Открыть вложение",
+                                                                    )
+                                                                    .clicked()
+                                                                {
+                                                                    saved_attachment =
+                                                                        attachment.id;
+                                                                }
                                                             });
                                                         }
                                                     },
@@ -1088,6 +1102,18 @@ impl App {
                             }
                         });
                 });
+                if let (Some(chat), Some(id)) = (self.selected, saved_attachment) {
+                    match self.store.attachment(chat, id) {
+                        Ok(attachment) => {
+                            self.attachment_preview = Some(super::attachment_ui::Preview::new(
+                                ctx,
+                                attachment,
+                                &self.workspace,
+                            ))
+                        }
+                        Err(error) => self.error = Some(error),
+                    }
+                }
                 region(ui, composer, |ui| {
                     if archive {
                         ui.label(RichText::new("Архив ChatGPT · Только чтение").color(p.muted));
@@ -1120,14 +1146,22 @@ impl App {
                                                 .inner_margin(4)
                                                 .show(ui, |ui| {
                                                     ui.horizontal(|ui| {
-                                                        ui.label(
-                                                            RichText::new(format!(
-                                                                "{short} · {} КБ",
-                                                                info.bytes.div_ceil(1024)
-                                                            ))
-                                                            .size(12.0),
-                                                        )
-                                                        .on_hover_text(&info.name);
+                                                        if ui
+                                                            .add(
+                                                                Button::new(
+                                                                    RichText::new(format!(
+                                                                        "{short} · {} КБ",
+                                                                        info.bytes.div_ceil(1024)
+                                                                    ))
+                                                                    .size(12.0),
+                                                                )
+                                                                .frame(false),
+                                                            )
+                                                            .on_hover_text(&info.name)
+                                                            .clicked()
+                                                        {
+                                                            pending_preview = Some(i);
+                                                        }
                                                         if icon(ui, "cancel-01", "Удалить вложение")
                                                             .clicked()
                                                         {
@@ -1252,6 +1286,16 @@ impl App {
                             });
                         });
                 });
+                if let Some(attachment) = pending_preview
+                    .and_then(|i| self.pending_attachments.get(i))
+                    .cloned()
+                {
+                    self.attachment_preview = Some(super::attachment_ui::Preview::new(
+                        ctx,
+                        attachment,
+                        &self.workspace,
+                    ));
+                }
                 let status = Rect::from_min_max(
                     egui::pos2(left, composer.bottom() + 4.0),
                     egui::pos2(left + width, content.bottom()),

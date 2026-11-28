@@ -8,3 +8,4 @@ eframe = { version = "0.31.1", default-features = false, features = ["default_fo
 rust-cos-core = { path = "../../crates/core" }
 resvg = { version = "0.45.1", default-features = false }
 egui_commonmark = { version = "0.20.0", default-features = false, features = ["pulldown_cmark"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

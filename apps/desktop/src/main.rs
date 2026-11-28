@@ -12,6 +12,7 @@ use std::{
     sync::{atomic::Ordering, mpsc},
     time::Duration,
 };
+mod attachment_ui;
 mod design;
 mod icons;
 mod plan_ui;
@@ -83,6 +84,7 @@ struct App {
     model_picker: bool,
     plan: plan_ui::PlanUi,
     streaming: String,
+    attachment_preview: Option<attachment_ui::Preview>,
 }
 
 #[derive(Clone, Copy)]
@@ -204,6 +206,7 @@ impl App {
             model_picker: false,
             plan,
             streaming: String::new(),
+            attachment_preview: None,
         };
         s.reload();
         if let Some(id) = s.chats.first().map(|c| c.id) {
@@ -223,6 +226,7 @@ impl App {
     }
     fn select(&mut self, id: i64) {
         if self.selected != Some(id) {
+            self.attachment_preview = None;
             if let Some(previous) = self.selected {
                 self.drafts
                     .insert(previous, std::mem::take(&mut self.prompt));
@@ -666,7 +670,8 @@ impl eframe::App for App {
             || self.confirm_delete
             || self.project_picker.is_some()
             || self.export_picker.is_some()
-            || self.rename.is_some();
+            || self.rename.is_some()
+            || self.attachment_preview.is_some();
         if !modal_open && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::N)) {
             self.new_chat();
         }
@@ -1067,6 +1072,11 @@ impl eframe::App for App {
             });
             if keep && !dismissed {
                 self.rename = Some((id, title));
+            }
+        }
+        if let Some(mut preview) = self.attachment_preview.take() {
+            if !preview.show(ctx) {
+                self.attachment_preview = Some(preview);
             }
         }
         self.persist_preferences();

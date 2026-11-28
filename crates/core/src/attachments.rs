@@ -31,6 +31,7 @@ pub struct Attachment {
 
 #[derive(Debug, Clone)]
 pub struct AttachmentInfo {
+    pub id: Option<i64>,
     pub name: String,
     pub bytes: usize,
 }
@@ -58,7 +59,7 @@ impl Attachment {
         Self::from_bytes(name, bytes)
     }
 
-    fn from_bytes(name: String, bytes: Vec<u8>) -> Result<Self, String> {
+    pub(crate) fn from_bytes(name: String, bytes: Vec<u8>) -> Result<Self, String> {
         if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
             return Err("Пустой или слишком большой файл".into());
         }
@@ -79,9 +80,38 @@ impl Attachment {
 
     pub fn info(&self) -> AttachmentInfo {
         AttachmentInfo {
+            id: None,
             name: self.name.clone(),
             bytes: self.bytes.len(),
         }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn suggested_name(&self) -> String {
+        // Never derive a destination directory from attachment metadata.
+        let name = self.name.rsplit(['/', '\\']).next().unwrap_or("").trim();
+        if name.is_empty() || name == "." || name == ".." || name.contains(':') {
+            return format!("attachment.{}", self.kind.key());
+        }
+        name.to_owned()
+    }
+
+    pub fn save_copy(&self, path: &Path) -> Result<(), String> {
+        use std::io::Write;
+        if !path.is_absolute() || path.file_name().is_none() {
+            return Err("Укажите полный путь к новому файлу".into());
+        }
+        let parent = path.parent().ok_or("Не указана папка")?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+        temp.write_all(&self.bytes)
+            .and_then(|_| temp.as_file().sync_all())
+            .map_err(|e| e.to_string())?;
+        temp.persist_noclobber(path)
+            .map_err(|e| format!("Не удалось сохранить копию: {}", e.error))?;
+        Ok(())
     }
 }
 

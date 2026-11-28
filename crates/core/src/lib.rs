@@ -182,12 +182,13 @@ impl Store {
         let mut attachments_by_message =
             std::collections::HashMap::<i64, Vec<attachments::AttachmentInfo>>::new();
         let mut attached = self.0.prepare(
-            "SELECT a.message_id,a.name,length(a.data) FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.chat_id=?1 ORDER BY a.id"
+            "SELECT a.message_id,a.name,length(a.data),a.id FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.chat_id=?1 ORDER BY a.id"
         )?;
         for row in attached.query_map([id], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 attachments::AttachmentInfo {
+                    id: Some(r.get(3)?),
                     name: r.get(1)?,
                     bytes: r.get(2)?,
                 },
@@ -212,6 +213,16 @@ impl Store {
             })
         })?;
         rows.collect()
+    }
+
+    pub fn attachment(&self, chat: i64, id: i64) -> Result<attachments::Attachment, String> {
+        let row: Option<(String, Vec<u8>)> = self.0.query_row(
+            "SELECT a.name,a.data FROM attachments a JOIN messages m ON m.id=a.message_id WHERE a.id=?1 AND m.chat_id=?2 AND length(a.data) BETWEEN 1 AND 8388608",
+            params![id, chat],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional().map_err(|e| e.to_string())?;
+        let (name, bytes) = row.ok_or("Вложение не найдено в этом чате")?;
+        attachments::Attachment::from_bytes(name, bytes)
     }
 
     pub fn add_message(&mut self, id: i64, role: &str, content: &str) -> SqlResult<()> {
@@ -390,6 +401,16 @@ mod tests {
             .query_row("SELECT data FROM attachments", [], |r| r.get(0))
             .unwrap();
         assert_eq!(data, b"snapshot");
+        let attachment_id = store.messages(id).unwrap()[0].attachments[0].id.unwrap();
+        let restored = store.attachment(id, attachment_id).unwrap();
+        let another = store.new_chat("another").unwrap();
+        assert!(store.attachment(another, attachment_id).is_err());
+        assert_eq!(restored.bytes(), b"snapshot");
+        let output = dir.path().join("restored.txt");
+        restored.save_copy(&output).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"snapshot");
+        assert!(restored.save_copy(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"changed");
         assert!(store.export_markdown(id).unwrap().contains("notes.txt"));
         store.delete_chat(id).unwrap();
         let count: i64 = store
