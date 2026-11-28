@@ -1,4 +1,4 @@
-//! Locally bundled MIT-licensed Hugeicons SVGs; rasterized once into tintable masks.
+//! Locally bundled MIT-licensed Hugeicons SVGs; rasterized at the actual display pixel size.
 use eframe::egui::{self, Color32, Context, Rect, TextureHandle, Ui, Vec2};
 
 fn source(name: &str) -> Option<&'static [u8]> {
@@ -27,48 +27,63 @@ fn source(name: &str) -> Option<&'static [u8]> {
         _ => return None,
     })
 }
-fn rasterize(svg: &[u8]) -> Option<egui::ColorImage> {
+fn rasterize(svg: &[u8], pixels: u32) -> Option<egui::ColorImage> {
     let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()).ok()?;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(96, 96)?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(pixels, pixels)?;
     let transform = resvg::tiny_skia::Transform::from_scale(
-        96.0 / tree.size().width(),
-        96.0 / tree.size().height(),
+        pixels as f32 / tree.size().width(),
+        pixels as f32 / tree.size().height(),
     );
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    let pixels = pixmap
+    let rgba = pixmap
         .data()
         .chunks_exact(4)
         .flat_map(|p| [255, 255, 255, p[3]])
         .collect::<Vec<_>>();
-    Some(egui::ColorImage::from_rgba_unmultiplied([96, 96], &pixels))
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [pixels as usize; 2],
+        &rgba,
+    ))
 }
-fn texture(ctx: &Context, name: &str) -> Option<TextureHandle> {
-    let id = egui::Id::new(("hugeicons_svg", name));
+fn pixel_size(points: f32, ppp: f32) -> u32 {
+    (points * ppp).round().clamp(1.0, 256.0) as u32
+}
+fn texture(ctx: &Context, name: &str, pixels: u32) -> Option<TextureHandle> {
+    let id = egui::Id::new(("hugeicons_svg", name, pixels));
     if let Some(handle) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return Some(handle);
     }
-    let image = rasterize(source(name)?)?;
+    let image = rasterize(source(name)?, pixels)?;
     let handle = ctx.load_texture(
-        format!("hugeicons/{name}"),
+        format!("hugeicons/{name}/{pixels}px"),
         image,
-        egui::TextureOptions::LINEAR,
+        egui::TextureOptions::NEAREST,
     );
     ctx.data_mut(|d| d.insert_temp(id, handle.clone()));
     Some(handle)
 }
 pub fn paint(ui: &Ui, name: &str, rect: Rect, color: Color32) {
-    if let Some(handle) = texture(ui.ctx(), name) {
+    let ppp = ui.ctx().pixels_per_point();
+    let pixels = pixel_size(rect.width(), ppp);
+    let min = egui::pos2(
+        (rect.min.x * ppp).round() / ppp,
+        (rect.min.y * ppp).round() / ppp,
+    );
+    let aligned = Rect::from_min_size(min, Vec2::splat(pixels as f32 / ppp));
+    if let Some(handle) = texture(ui.ctx(), name, pixels) {
         ui.painter().image(
             handle.id(),
-            rect,
+            aligned,
             Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             color,
         );
     }
 }
 pub fn image(ui: &Ui, name: &str, size: f32, color: Color32) -> egui::Image<'static> {
-    let handle = texture(ui.ctx(), name).expect("bundled Hugeicons SVG must render");
-    egui::Image::new((handle.id(), Vec2::splat(size))).tint(color)
+    let ppp = ui.ctx().pixels_per_point();
+    let pixels = pixel_size(size, ppp);
+    let handle = texture(ui.ctx(), name, pixels).expect("bundled Hugeicons SVG must render");
+    egui::Image::new((handle.id(), Vec2::splat(pixels as f32 / ppp))).tint(color)
 }
 #[cfg(test)]
 mod tests {
@@ -98,8 +113,21 @@ mod tests {
             "computer",
             "file-02",
         ] {
-            let img = rasterize(source(name).unwrap()).unwrap();
-            assert!(img.pixels.iter().any(|c| c.a() > 0), "empty icon {name}");
+            for size in [18, 20, 22, 25, 28, 33, 44] {
+                let img = rasterize(source(name).unwrap(), size).unwrap();
+                assert_eq!(img.size, [size as usize; 2]);
+                assert!(
+                    img.pixels.iter().any(|c| c.a() > 100),
+                    "empty icon {name} at {size}px"
+                );
+            }
         }
+    }
+    #[test]
+    fn dpi_sizes_follow_physical_pixels() {
+        assert_eq!(pixel_size(20.0, 1.0), 20);
+        assert_eq!(pixel_size(20.0, 1.25), 25);
+        assert_eq!(pixel_size(22.0, 1.5), 33);
+        assert_eq!(pixel_size(22.0, 2.0), 44);
     }
 }

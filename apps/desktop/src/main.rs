@@ -203,7 +203,17 @@ impl Drop for App {
 }
 
 impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if self.dark {
+            egui::Color32::from_gray(24).to_normalized_gamma_f32()
+        } else {
+            egui::Color32::WHITE.to_normalized_gamma_f32()
+        }
+    }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if ctx.style().visuals.dark_mode != self.dark {
+            ui::configure_style(ctx, self.dark);
+        }
         self.poll();
         if self.active.is_some() {
             ctx.request_repaint_after(Duration::from_millis(80));

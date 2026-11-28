@@ -15,6 +15,7 @@ struct Palette {
     border: Color32,
     text: Color32,
     muted: Color32,
+    icon: Color32,
     accent: Color32,
     bubble: Color32,
 }
@@ -33,6 +34,7 @@ impl Palette {
                 border: rgb(38, 38, 38),
                 text: rgb(235, 235, 235),
                 muted: rgb(151, 151, 151),
+                icon: rgb(204, 204, 204),
                 accent: rgb(48, 114, 211),
                 bubble: rgb(23, 62, 118),
             }
@@ -46,6 +48,7 @@ impl Palette {
                 border: rgb(225, 225, 225),
                 text: rgb(31, 31, 31),
                 muted: rgb(105, 105, 105),
+                icon: rgb(76, 76, 76),
                 accent: rgb(37, 99, 205),
                 bubble: rgb(223, 235, 253),
             }
@@ -84,7 +87,13 @@ pub fn configure_fonts(ctx: &Context) {
 
 pub fn configure_style(ctx: &Context, dark: bool) {
     let p = Palette::new(dark);
-    let mut s = (*ctx.style()).clone();
+    let theme = if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    };
+    ctx.set_theme(theme);
+    let mut s = (*ctx.style_of(theme)).clone();
     s.visuals = if dark {
         egui::Visuals::dark()
     } else {
@@ -93,6 +102,7 @@ pub fn configure_style(ctx: &Context, dark: bool) {
     s.visuals.panel_fill = p.canvas;
     s.visuals.window_fill = p.surface;
     s.visuals.window_stroke = Stroke::new(1.0_f32, p.border);
+    s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
     s.visuals.window_corner_radius = egui::CornerRadius::same(14);
     s.visuals.extreme_bg_color = p.sidebar;
     s.visuals.faint_bg_color = p.surface;
@@ -129,7 +139,13 @@ pub fn configure_style(ctx: &Context, dark: bool) {
         .insert(TextStyle::Small, FontId::proportional(12.0));
     s.text_styles
         .insert(TextStyle::Heading, FontId::proportional(21.0));
-    ctx.set_style(s);
+    ctx.set_style_of(theme, s);
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if dark {
+        egui::SystemTheme::Dark
+    } else {
+        egui::SystemTheme::Light
+    }));
+    ctx.request_repaint();
 }
 
 fn icon(ui: &mut Ui, name: &str, tip: &str) -> egui::Response {
@@ -141,8 +157,8 @@ fn icon(ui: &mut Ui, name: &str, tip: &str) -> egui::Response {
     super::icons::paint(
         ui,
         name,
-        Rect::from_center_size(rect.center(), Vec2::splat(18.0)),
-        if response.hovered() { p.text } else { p.muted },
+        Rect::from_center_size(rect.center(), Vec2::splat(22.0)),
+        if response.hovered() { p.text } else { p.icon },
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     response
@@ -170,10 +186,10 @@ fn icon_row(
         super::icons::paint(
             ui,
             name,
-            Rect::from_center_size(egui::pos2(left + 8.0, rect.center().y), Vec2::splat(16.0)),
-            p.muted,
+            Rect::from_center_size(egui::pos2(left + 10.0, rect.center().y), Vec2::splat(20.0)),
+            p.icon,
         );
-        left += 21.0;
+        left += 24.0;
     }
     let max_chars = ((rect.right() - left - 10.0) / 7.0).max(3.0) as usize;
     let shown = if label.chars().count() > max_chars {
@@ -201,7 +217,7 @@ fn icon_row(
 }
 fn source_label(ui: &mut Ui, name: &str, label: &str, p: Palette) -> egui::Response {
     ui.horizontal(|ui| {
-        ui.add(super::icons::image(ui, name, 15.0, p.muted));
+        ui.add(super::icons::image(ui, name, 20.0, p.icon));
         ui.add(egui::Label::new(RichText::new(label).size(12.0)).truncate())
     })
     .inner
@@ -234,12 +250,14 @@ fn project_name(path: &str) -> String {
 impl App {
     fn toggle_theme(&mut self, ctx: &Context) {
         self.dark = !self.dark;
-        configure_style(ctx, self.dark);
+        // Apply at the next frame boundary; never mix two palettes in one frame.
+        ctx.request_repaint();
     }
     pub(super) fn render_workspace(&mut self, ctx: &Context) {
         let p = Palette::new(self.dark);
         egui::TopBottomPanel::top("application_menu")
             .exact_height(28.0)
+            .show_separator_line(false)
             .frame(
                 Frame::new()
                     .fill(p.sidebar)
@@ -299,6 +317,7 @@ impl App {
         egui::SidePanel::left("navigation_rail")
             .exact_width(48.0)
             .resizable(false)
+            .show_separator_line(false)
             .frame(
                 Frame::new()
                     .fill(p.sidebar)
@@ -340,6 +359,7 @@ impl App {
         if self.sidebar {
             egui::SidePanel::left("conversation_sidebar")
                 .resizable(true)
+                .show_separator_line(false)
                 .default_width(234.0)
                 .width_range(190.0..=320.0)
                 .frame(
